@@ -20,6 +20,9 @@
     # drops off the bus during a cold boot and stays dead until replugged;
     # see modules/hardware/usb-hub-recover.nix.
     ../../modules/hardware/usb-hub-recover.nix
+    # The motherboard's Bluetooth adapter needs a firmware file that the
+    # usual firmware package lacks; see modules/hardware/mt7927-bluetooth.nix.
+    ../../modules/hardware/mt7927-bluetooth.nix
     # The older home partition on the first NVMe drive, mounted at boot, with
     # ~/Documents, ~/Music and ~/Pictures linked onto it.
     ./central-home.nix

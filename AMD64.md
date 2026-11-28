@@ -80,6 +80,12 @@ booted on AMD hardware yet.
   is replugged: once per boot it reads the kernel log for hubs that failed to
   enumerate and power-cycles the motherboard port each hangs off. `animal`
   imports it; `journalctl -b -u usb-hub-recover` shows what it did.
+- `modules/hardware/mt7927-bluetooth.nix` is the profile for a motherboard
+  with a MediaTek MT7927 Wi-Fi 7 card: it adds the Bluetooth firmware file
+  that `linux-firmware` does not carry, fetched from the branch it was
+  proposed from and pinned by hash. The adapter also needs kernel 7.1 or
+  newer. `animal` imports it; `tests/animal_bluetooth.nix` checks that the
+  kernel and firmware `animal` is built with fit each other.
 - `hosts/animal/` carries five things of its own besides its hardware
   profiles: that hub quirk, `monitors.xml` (installed as
   `/etc/xdg/monitors.xml`, so the login screen knows the three-monitor layout

@@ -30,6 +30,7 @@ modules/
     amd.nix                AMD CPU: microcode, firmware, KVM, fwupd
     grub.nix               GRUB instead of systemd-boot, listing other operating systems (dual-boot machines)
     intel.nix              Intel CPU: the same
+    mt7927-bluetooth.nix   MediaTek MT7927 onboard Bluetooth: the firmware file linux-firmware lacks
     nvidia.nix             NVIDIA card on NVIDIA's driver: modesetting, suspend, early KMS
     usb-hub-recover.nix    Re-enumerates a USB hub that dropped off the bus during boot
   nixos/                   System-level modules, aggregated by default.nix
@@ -88,7 +89,9 @@ home/                      Home Manager wiring, attached as a NixOS module
     sublime/               Sublime User files (Jekyll front-matter override, markdown preview plugins)
     whipper/               Whipper config source
 tests/
+  animal_bluetooth.nix     Checks animal's kernel and firmware can start its onboard Bluetooth adapter (builds; run by hand)
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
+  immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
 scripts/                   Environment-management commands (on PATH; see scripts/README.md)
   install.sh               Set a machine up from a base NixOS install: asks for hostname + hardware, writes hosts/<name>
@@ -195,6 +198,15 @@ SSH switch rewrites `~/.ssh/config`, which Home Manager owns
 `package.nix`, reset both hashes to `lib.fakeHash`, rebuild, copy the
 reported hashes back, and run `tests/immurok_vm.nix` (its header says how),
 which boots a VM to check that sudo still falls through to the password.
+
+The key is a Bluetooth device, and on `animal` the Bluetooth adapter is the
+one on the motherboard, a MediaTek MT7927. That adapter needs a kernel from
+7.1 onwards, which is one reason every host runs the newest kernel
+(`boot.nix`), and a firmware file that `linux-firmware` does not carry, which
+`modules/hardware/mt7927-bluetooth.nix` fetches, pinned by hash; that file
+says where it comes from and when it can be deleted. After a kernel or
+firmware update, `tests/animal_bluetooth.nix` (its header says how) checks
+that the two still fit each other.
 
 Sublime Text is pulled from a dedicated `pkgs` instance that permits the
 insecure OpenSSL 1.1 it depends on, scoped so the exception never applies to
