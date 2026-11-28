@@ -445,6 +445,21 @@ let
         let unit = (hm metal).systemd.user.services.central-home-links; in
         unit.Unit.ConditionPathIsMountPoint == "/home/martin/mounts/central_home"
         && unit.Install.WantedBy == [ "default.target" ];
+      # The 16TB drive (NTFS, shared with Windows) is mounted at boot, outside
+      # /home/martin so that a service's own account can reach it, as martin's
+      # to write to, and without holding the boot up when the drive is missing
+      # or Windows has left it unmountable (hosts/animal/storage.nix).
+      storage-volume-mounted =
+        let fs = metal.fileSystems."/srv/storage" or null; in
+        fs != null
+        && fs.fsType == "ntfs3"
+        && lib.hasPrefix "/dev/disk/by-uuid/" fs.device
+        && builtins.elem "nofail" fs.options
+        && builtins.elem "uid=1000" fs.options;
+      # ...and found beside the other volumes in ~/mounts.
+      storage-volume-linked-from-mounts = builtins.elem
+        "L /home/martin/mounts/storage - - - - /srv/storage"
+        metal.systemd.tmpfiles.rules;
       # PCIe link power saving stays off, as on this machine's Ubuntu install
       # (hosts/animal/default.nix has the story).
       pcie-links-stay-awake =

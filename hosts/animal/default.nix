@@ -26,6 +26,8 @@
     # The older home partition on the first NVMe drive, mounted at boot, with
     # ~/Documents, ~/Music and ~/Pictures linked onto it.
     ./central-home.nix
+    # The 16TB hard drive, mounted at boot at /srv/storage.
+    ./storage.nix
   ];
 
   # NVIDIA's open kernel module (required for the RTX 50 series) instead of
