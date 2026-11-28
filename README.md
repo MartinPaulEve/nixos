@@ -20,6 +20,8 @@ hosts/                     One directory per machine; the directory name is the 
   animal/                  Bare metal: AMD CPU + RTX 50-series card, dual boot via GRUB (see AMD64.md)
     default.nix            Hardware profiles, the USB hub quirk, PCIe power saving off, no waldorf mount
     central-home.nix       The older home partition at ~/mounts/central_home; ~/Documents, ~/Music, ~/Pictures linked onto it
+    storage.nix            The 16TB hard drive (NTFS, shared with Windows) at /srv/storage, linked as ~/mounts/storage
+    jellyfin.nix           Jellyfin media server for the home network and the tailnet, serving /srv/storage/Library
     hardware-configuration.nix
     monitors.xml           Three-monitor layout for the login screen (installed as /etc/xdg/monitors.xml)
   nixos-amd64/             Bare metal: AMD CPU + NVIDIA card (see AMD64.md); copy it to add a machine
@@ -90,6 +92,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     whipper/               Whipper config source
 tests/
   animal_bluetooth.nix     Checks animal's kernel and firmware can start its onboard Bluetooth adapter (builds; run by hand)
+  animal_jellyfin_vm.nix   Boots VMs to check Jellyfin answers the home network and nobody outside it (run by hand)
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
@@ -548,6 +551,29 @@ home partition on its first NVMe drive is an ordinary boot-time mount at
 `~/mounts/central_home`, declared in `hosts/animal/central-home.nix`, which
 also links `~/Documents`, `~/Music` and `~/Pictures` onto the folders of the
 same name under `martin/` there (`journalctl --user -u central-home-links`).
+Its 16TB hard drive, an NTFS volume it shares with Windows, is a boot-time
+mount too, but at `/srv/storage` (`hosts/animal/storage.nix`), with
+`~/mounts/storage` only a link to it: nothing under `/home/martin` can be
+reached by a service's own account, and that drive holds the media library
+Jellyfin serves.
+
+## Jellyfin on animal
+
+`animal` runs a Jellyfin media server (`hosts/animal/jellyfin.nix`) at
+`http://animal:8096`, over the library in `/srv/storage/Library`. It answers
+machines on the home network (192.168.1.0/24) and machines on the tailnet,
+and nobody else: the firewall rule goes by where a connection comes from, so
+one passed in from the internet by the router gets no answer either.
+`tests/animal_jellyfin_vm.nix` (its header says how) boots a small network
+to try exactly that.
+
+Jellyfin only runs with the drive mounted, so that it never mistakes a
+missing drive for an emptied library. If it is not running, look at the
+mount first (`systemctl status srv-storage.mount`): Windows leaves the
+volume unmountable when it hibernates, which its Fast Startup does on every
+shutdown unless turned off. Jellyfin's own settings (accounts, libraries,
+transcoding on the graphics card) are made in its web interface and kept in
+`/var/lib/jellyfin`, not in this repository.
 
 The `bw://` remotes are Bitwarden secure-note references: `sshmount`
 resolves every one in a single `bw unlock` (one master-password prompt per

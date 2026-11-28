@@ -86,7 +86,7 @@ booted on AMD hardware yet.
   proposed from and pinned by hash. The adapter also needs kernel 7.1 or
   newer. `animal` imports it; `tests/animal_bluetooth.nix` checks that the
   kernel and firmware `animal` is built with fit each other.
-- `hosts/animal/` carries five things of its own besides its hardware
+- `hosts/animal/` carries seven things of its own besides its hardware
   profiles: that hub quirk, `monitors.xml` (installed as
   `/etc/xdg/monitors.xml`, so the login screen knows the three-monitor layout
   and puts its dialog on the primary one — GDM never reads the copy in the
@@ -95,7 +95,11 @@ booted on AMD hardware yet.
   boot-time mount of the older ext4 home partition at
   `~/mounts/central_home`, `nofail` and with its ownership and permissions
   left exactly as found, plus a user service that links `~/Documents`,
-  `~/Music` and `~/Pictures` onto it), and two kernel parameters against
+  `~/Music` and `~/Pictures` onto it), `storage.nix` (a boot-time mount
+  of the 16TB NTFS hard drive at `/srv/storage`, `nofail`), `jellyfin.nix`
+  (a Jellyfin media server over the library on that drive, open to the home
+  network and the tailnet only; `tests/animal_jellyfin_vm.nix` tries it),
+  and two kernel parameters against
   the system drive dropping off the bus, which it has done three times:
   `pcie_aspm.policy=performance` (no PCIe link power saving, carried over
   from that Ubuntu install) and `nvme_core.default_ps_max_latency_us=0` (no
@@ -168,6 +172,7 @@ groups, locale, keyboard, firewall or PAM settings.
 | Voice transcription | client: the Mac records and transcribes | standalone: records and transcribes itself, on the NVIDIA card (Parakeet) |
 | Tor Browser | nightly ARM build | stable release from nixpkgs |
 | Unison folders | the shared list in `home/martin/unison.nix` | the same, unless the host sets `unisonProfile.paths` (`animal` does) |
+| Services of its own | none | none, unless the host has a job besides being a desktop (`animal` runs Jellyfin) |
 
 ## Hostnames and adding machines
 
