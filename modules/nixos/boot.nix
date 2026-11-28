@@ -28,8 +28,11 @@ in
   boot.loader.systemd-boot.configurationLimit = 10;
   boot.loader.efi.canTouchEfiVariables = true;
 
-  # Use the latest kernel.
-  # boot.kernelPackages = pkgs.linuxPackages_latest;
+  # The newest kernel nixpkgs has, not its long-term default, on every host:
+  # recent hardware needs it (animal's onboard Bluetooth has no driver before
+  # 7.1; modules/hardware/mt7927-bluetooth.nix). Out-of-tree drivers have to
+  # keep up with it; AMD64.md says what to do when NVIDIA's has not.
+  boot.kernelPackages = pkgs.linuxPackages_latest;
 
   # Graphical boot splash (also themes the LUKS unlock prompt).
   boot.plymouth = {

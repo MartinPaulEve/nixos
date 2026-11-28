@@ -212,6 +212,16 @@ let
         == [ "polkit-1" "sudo" ];
     };
 
+  # The newest kernel nixpkgs has, on the guest and the metal alike, rather
+  # than its long-term default: hardware as recent as animal's has parts no
+  # older kernel drives (modules/hardware/mt7927-bluetooth.nix).
+  kernelChecks = name: {
+    newest-kernel =
+      let host = flake.nixosConfigurations.${name}; in
+      host.config.boot.kernelPackages.kernel.version
+      == host.pkgs.linuxPackages_latest.kernel.version;
+  };
+
   # --- The Parallels guest keeps its hardware-specific pieces -------------
   vmChecks = {
     vm-is-aarch64 = vm.nixpkgs.hostPlatform.system == "aarch64-linux";
@@ -450,7 +460,7 @@ in
 vmChecks
 // lib.concatMapAttrs
   (name: cfg: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
-    (immurokChecks cfg))
+    (immurokChecks cfg // kernelChecks name))
   everyHost
 // lib.concatMapAttrs
   (name: host: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
