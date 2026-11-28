@@ -28,6 +28,9 @@
     ./central-home.nix
     # The 16TB hard drive, mounted at boot at /srv/storage.
     ./storage.nix
+    # Jellyfin, serving the media library on that drive to the home network
+    # and the tailnet.
+    ./jellyfin.nix
   ];
 
   # NVIDIA's open kernel module (required for the RTX 50 series) instead of

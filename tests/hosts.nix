@@ -82,6 +82,12 @@ let
     animal = [ "usb-hub-recover" ]; # modules/hardware/usb-hub-recover.nix
   };
 
+  # What one machine is there to do besides being a desktop: a service no
+  # other machine runs.
+  hostServices = {
+    animal = [ "jellyfin" ]; # hosts/animal/jellyfin.nix
+  };
+
   # User services one machine has for its own disks, and the files behind
   # them.
   hostUserServices = {
@@ -402,7 +408,8 @@ let
         only (enabledServices vm) (enabledServices metal) == vmOnlyServices;
       system-services-metal-only =
         withoutGpuDriver (only (enabledServices metal) (enabledServices vm))
-        == sorted (metalOnlyServices ++ (quirkServices.${name} or [ ]));
+        == sorted (metalOnlyServices ++ (quirkServices.${name} or [ ])
+          ++ (hostServices.${name} or [ ]));
       dns-per-host = lib.hasPrefix "45.90.28.0#${metal.networking.hostName}-"
         (builtins.head metal.services.resolved.settings.Resolve.DNS);
     }
@@ -460,6 +467,22 @@ let
       storage-volume-linked-from-mounts = builtins.elem
         "L /home/martin/mounts/storage - - - - /srv/storage"
         metal.systemd.tmpfiles.rules;
+      # Jellyfin serves the media library on that drive, so it runs only
+      # with the drive mounted: started without it, it would find an empty
+      # folder where the library was (hosts/animal/jellyfin.nix).
+      jellyfin-waits-for-the-storage-volume =
+        metal.services.jellyfin.enable
+        && builtins.elem "/srv/storage" (lib.toList
+          (metal.systemd.services.jellyfin.unitConfig.RequiresMountsFor or [ ]));
+      # Its port is not opened to whatever network the machine is on: the
+      # home network gets a rule of its own (tests/animal_jellyfin_vm.nix
+      # tries it), and Tailscale is let in as it is for everything else.
+      jellyfin-not-open-to-every-network =
+        metal.services.jellyfin.enable
+        && !metal.services.jellyfin.openFirewall
+        && !(builtins.elem 8096 metal.networking.firewall.allowedTCPPorts)
+        && builtins.elem metal.services.tailscale.interfaceName
+          metal.networking.firewall.trustedInterfaces;
       # PCIe link power saving stays off, as on this machine's Ubuntu install
       # (hosts/animal/default.nix has the story).
       pcie-links-stay-awake =
