@@ -255,7 +255,6 @@ let
       "Documents/Work/Consulting"
       "Documents/Personal"
       "Documents/Programming"
-      ".config/fish"
     ];
     # The x86 test VM is the guest's config, so it keeps the guest's name.
     test-vm-hostname =
