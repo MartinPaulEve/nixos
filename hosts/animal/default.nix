@@ -117,7 +117,6 @@
     "Documents/Personal"
     "Documents/Work/Programming"
     "Documents/Work/Michigan"
-    ".config/fish"
   ];
 
   # The NixOS release this system was first installed with.

@@ -120,7 +120,6 @@ let
       "Documents/Personal"
       "Documents/Work/Programming"
       "Documents/Work/Michigan"
-      ".config/fish"
     ];
   };
 
