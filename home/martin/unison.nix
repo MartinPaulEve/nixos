@@ -25,6 +25,14 @@ in
     '';
   };
 
+  # `follow`: ~/Documents is a symlink on some machines (onto the Mac's
+  # folder on the guest, onto the central home volume on animal). Unison
+  # synchronises a link as a link, so with every path lying inside Documents
+  # it refused them all: "Documents is not a directory in one of the
+  # replicas". Following that one link makes Unison see the folder it points
+  # at, on whichever side has a link there; the link itself is never touched,
+  # and on a machine where Documents is a real folder the line does nothing.
+  #
   # Unison reads its profiles from ~/.unison/ (not an XDG path). The unison
   # package itself is installed at the system level. Only the profile is
   # managed declaratively — Unison's archive/state files (ar*, fp*, locks)
@@ -36,6 +44,8 @@ in
     root = ssh://statler//home/martin/backup/
 
     ${lib.concatMapStringsSep "\n" (p: "path = ${p}") cfg.paths}
+
+    follow = Path Documents
 
     perms = 0
 

@@ -218,6 +218,16 @@ let
         == [ "polkit-1" "sudo" ];
     };
 
+  # ~/Documents is not a real folder everywhere: on the guest it is a link to
+  # the Mac's, on animal a link onto the central home volume. Unison refuses
+  # to look inside a link ("Documents is not a directory in one of the
+  # replicas") unless told this one is to be followed, which costs nothing
+  # where Documents is an ordinary folder.
+  unisonChecks = cfg: {
+    unison-follows-a-linked-documents =
+      builtins.elem "follow = Path Documents" (unisonLines cfg);
+  };
+
   # The newest kernel nixpkgs has, on the guest and the metal alike, rather
   # than its long-term default: hardware as recent as animal's has parts no
   # older kernel drives (modules/hardware/mt7927-bluetooth.nix).
@@ -498,7 +508,7 @@ in
 vmChecks
 // lib.concatMapAttrs
   (name: cfg: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
-    (immurokChecks cfg // kernelChecks name))
+    (immurokChecks cfg // unisonChecks cfg // kernelChecks name))
   everyHost
 // lib.concatMapAttrs
   (name: host: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
