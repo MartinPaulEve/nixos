@@ -7,6 +7,7 @@
     ./bitwarden.nix
     ./browser.nix
     ./byobu.nix
+    ./espanso.nix
     ./fish.nix
     ./ghostty.nix
     ./git.nix

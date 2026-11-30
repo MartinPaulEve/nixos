@@ -66,6 +66,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     bitwarden.nix          Bitwarden notes only: the app manages its own autostart (a declarative entry breaks it)
     browser.nix            Firefox as the default browser (via xdg-mime); Chromium is the backup
     byobu.nix              Byobu backend configuration
+    espanso.nix            espanso options and snippets, verbatim from espanso/
     fish.nix               Fish shell: context-aware byobu launch (NOBYOBU escape hatch), fastfetch, autoloaded functions
     ghostty.nix            Ghostty terminal: large scrollback, plus a "no byobu" desktop entry under its own app class
     git.nix                Git config, incl. SSH commit signing via the Bitwarden SSH agent
@@ -89,6 +90,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     gnome/                 GNOME assets (monitors.xml display layout)
     ssh/                   ~/.ssh/config source and public keys (secrets stay in the Bitwarden agent)
     sublime/               Sublime User files (Jekyll front-matter override, markdown preview plugins)
+    espanso/               espanso config source (config/default.yml, match/*.yml)
     whipper/               Whipper config source
 tests/
   animal_bluetooth.nix     Checks animal's kernel and firmware can start its onboard Bluetooth adapter (builds; run by hand)
@@ -176,8 +178,9 @@ installs one as a side effect:
 | `home/martin/whipper.nix` | whipper CD ripper |
 | `home/martin/sublime.nix`, `obsidian.nix` | Pinned Sublime Text and Obsidian plugins (not apps; see below) |
 
-espanso (text expander) is declared in `modules/nixos/espanso.nix`; only its
-snippets and options stay in `~/.config/espanso`, see the espanso note below.
+espanso (text expander) is declared in `modules/nixos/espanso.nix`; its
+snippets and options come from `home/martin/espanso.nix`, see the espanso
+note below.
 
 The immurok wireless fingerprint key is declared in `modules/nixos/immurok/`.
 Its Linux companion app is not in nixpkgs, and upstream's own install
@@ -465,14 +468,16 @@ keyboards and injecting through `/dev/uinput` is granted three ways at once —
 `/run/wrappers/bin` and runs the service from there, and martin is in the
 `input` group (above) and the `uinput` group (`hardware.uinput`). Without the
 uinput half espanso crash-loops, briefly flashing its layout-detection window
-at every restart. Only the configuration stays outside the repo: matches (the
-text-expansion snippets) live in `~/.config/espanso/match/*.yml` and global
-options in `~/.config/espanso/config/default.yml`, and espanso reloads them
-on save. espanso 2.3.0 does not create them itself — on a machine with no
-configuration it fails with "missing config directory" behind a
-troubleshooting window that will not close — so the unit seeds a starter
-`config/default.yml` and `match/base.yml` when there is no `config/`
-directory, and touches nothing otherwise. The unit only runs for members of
+at every restart. The configuration is placed by Home Manager
+(`home/martin/espanso.nix`): matches (the text-expansion snippets) from
+`home/martin/espanso/match/*.yml` and global options from
+`home/martin/espanso/config/default.yml`, each linked on its own into
+`~/.config/espanso` so that `match/packages/`, where `espanso install` writes,
+stays an ordinary folder. Edit them in the repo and rebuild; espanso reloads
+on change. espanso 2.3.0 does not create a configuration itself — on a
+machine with none it fails with "missing config directory" behind a
+troubleshooting window that will not close — which Home Manager forestalls by
+activating with the system switch, before any login. The unit only runs for members of
 the `uinput` group, which keeps it out of the login screen's session, where
 it would otherwise sit reading the keyboard as GDM's greeter user. A machine that still
 has the old hand-written `~/.config/systemd/user/espanso.service` keeps using

@@ -222,6 +222,42 @@ let
   # to look inside a link ("Documents is not a directory in one of the
   # replicas") unless told this one is to be followed, which costs nothing
   # where Documents is an ordinary folder.
+  # The espanso configuration Home Manager places (home/martin/espanso.nix):
+  # the options file and every match file, each linked on its own so that
+  # match/packages, which espanso writes to, stays a plain folder.
+  espansoFiles = [
+    ".config/espanso/config/default.yml"
+    ".config/espanso/match/base.yml"
+    ".config/espanso/match/mine.yml"
+  ];
+  # Looked up by where a file lands (its target), since Home Manager keys
+  # xdg.configFile entries by their absolute path.
+  homeFile = cfg: name:
+    lib.findFirst (f: f.enable && f.target == name) null
+      (builtins.attrValues (hm cfg).home.file);
+  homeFileText = cfg: name:
+    let f = homeFile cfg name; in
+    if f == null then null
+    else if f.text != null then f.text
+    else builtins.readFile f.source;
+  espansoMatchFiles = cfg: builtins.filter
+    (lib.hasPrefix ".config/espanso/match/")
+    (map (f: f.target) (builtins.attrValues (hm cfg).home.file));
+  espansoChecks = cfg: {
+    espanso-config-from-home-manager =
+      builtins.all (n: homeFileText cfg n != null) espansoFiles;
+    espanso-match-files-declare-matches =
+      espansoMatchFiles cfg != [ ]
+      && builtins.all (n: lib.hasInfix "\nmatches:" ("\n" + homeFileText cfg n))
+        (espansoMatchFiles cfg);
+    espanso-package-folder-stays-writable =
+      !(builtins.any (n: homeFile cfg n != null)
+        [ ".config/espanso" ".config/espanso/config" ".config/espanso/match" ]);
+    # Home Manager now provides the configuration before the first login,
+    # so the unit no longer seeds one of its own.
+    espanso-starts-without-seeding =
+      !(cfg.systemd.user.services.espanso.serviceConfig ? ExecStartPre);
+  };
   unisonChecks = cfg: {
     unison-follows-a-linked-documents =
       builtins.elem "follow = Path Documents" (unisonLines cfg);
@@ -401,14 +437,14 @@ let
       # every machine (modules/nixos/espanso.nix).
       espanso-identical = metal.services.espanso.enable
         && vm.services.espanso.enable
-        # For martin only (not the login screen's session), and seeded with
-        # a starter configuration, without which it cannot start.
+        # For martin only (not the login screen's session).
         && builtins.all
-          (cfg: cfg.systemd.user.services.espanso.unitConfig.ConditionGroup == "uinput"
-            && cfg.systemd.user.services.espanso.serviceConfig ? ExecStartPre)
+          (cfg: cfg.systemd.user.services.espanso.unitConfig.ConditionGroup == "uinput")
           [ vm metal ]
         && (metal.services.espanso.package.waylandSupport or false)
         && (vm.services.espanso.package.waylandSupport or false);
+      espanso-config-identical =
+        builtins.all (n: homeFileText vm n == homeFileText metal n) espansoFiles;
       # (system.stateVersion is deliberately not compared: it records the
       # release each machine was first installed with, which may differ.)
       plymouth-identical = vm.boot.plymouth.theme == metal.boot.plymouth.theme;
@@ -506,7 +542,7 @@ in
 vmChecks
 // lib.concatMapAttrs
   (name: cfg: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
-    (immurokChecks cfg // unisonChecks cfg // kernelChecks name))
+    (immurokChecks cfg // unisonChecks cfg // espansoChecks cfg // kernelChecks name))
   everyHost
 // lib.concatMapAttrs
   (name: host: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")

@@ -1,0 +1,18 @@
+matches:
+  - trigger: ":bw"
+    replace: "Best wishes,\nMartin"
+
+  - trigger: ":addr"
+    replace: "20 Vale Road\nBroadstairs\nCT10 2JQ"
+
+  # Cursor placement after expansion
+  - trigger: ":mail"
+    replace: "Dear $|$,\n\n"
+
+  # Multiple triggers for one snippet
+  - triggers: [":bbk", ":bbk."]
+    replace: "Birkbeck, University of London"
+
+  # Form with a prompt
+  - trigger: ":greet"
+    form: "Hi [[name]], hope you are well."
