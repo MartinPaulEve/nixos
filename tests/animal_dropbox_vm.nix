@@ -118,5 +118,16 @@ pkgs.testers.runNixOSTest {
         machine.succeed("umount ${volume}")
         ask_for_the_client()
         client_is_down()
+
+    with subtest("not even if a folder of the same name is there in its place"):
+        # What is under an unmounted mountpoint is the system drive: a
+        # Dropbox folder there is not the copy, whatever ~/Dropbox says.
+        machine.succeed(
+            "mkdir -p ${onVolume}",
+            "chown -R martin:users ${volume}",
+        )
+        machine.succeed(as_martin("test -d ${link}/"))
+        ask_for_the_client()
+        client_is_down()
   '';
 }
