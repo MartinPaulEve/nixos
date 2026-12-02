@@ -1,5 +1,5 @@
 # The home partition that predates this install, mounted at boot, and the
-# three folders of it that stand in for their local equivalents.
+# four folders of it that stand in for their local equivalents.
 #
 # The partition is ext4, labelled "home", the large one on the first NVMe
 # drive; martin's files are under martin/ on it, owned by uid 1000, which is
@@ -17,7 +17,9 @@ let
   mountPoint = "/home/martin/mounts/central_home";
   # Where martin's own files sit on the volume.
   source = "${mountPoint}/martin";
-  folders = [ "Documents" "Music" "Pictures" ];
+  # Dropbox is the Ubuntu install's copy of the Dropbox folder, which the
+  # client here synchronises in its turn (see dropbox.nix).
+  folders = [ "Documents" "Music" "Pictures" "Dropbox" ];
 
   # Makes ~/<folder> a symlink to the same folder on the volume. It only ever
   # acts on the home directory, never on the volume: a local folder is
@@ -69,7 +71,7 @@ in
   # the links through the Nix store.
   home-manager.users.martin.systemd.user.services.central-home-links = {
     Unit = {
-      Description = "Symlink Documents, Music and Pictures onto the central home volume";
+      Description = "Symlink Documents, Music, Pictures and Dropbox onto the central home volume";
       # Skip quietly (rather than fail) when the volume is not mounted.
       ConditionPathIsMountPoint = mountPoint;
     };

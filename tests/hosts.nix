@@ -493,8 +493,8 @@ let
         && builtins.elem "nofail" fs.options
         && !(builtins.any (lib.hasInfix "/home/martin/mounts/central_home")
           metal.systemd.tmpfiles.rules);
-      # ~/Documents, ~/Music and ~/Pictures are linked onto it, and only when
-      # it is actually mounted.
+      # ~/Documents, ~/Music, ~/Pictures and ~/Dropbox are linked onto it,
+      # and only when it is actually mounted.
       central-home-folders-linked =
         let unit = (hm metal).systemd.user.services.central-home-links; in
         unit.Unit.ConditionPathIsMountPoint == "/home/martin/mounts/central_home"
