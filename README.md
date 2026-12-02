@@ -592,8 +592,8 @@ in the tray. Its folder is not a new one: `~/Dropbox` is a link onto
 same machine already keeps, so there is one copy on disk and nothing to
 fetch again.
 
-The service is the only way the client is started — there is no launcher
-and no `dropbox` command — because it checks the folder first. It does not
+The service is meant to be the only way the client is started — there is
+no launcher and no `dropbox` command — because it checks the folder first. It does not
 start unless the volume is mounted and `~/Dropbox` is that link; started
 without them, the client would find its folder gone, or begin fetching all
 of it into the home directory. When it holds back it says why
@@ -606,13 +606,20 @@ Two things are not in this repository:
 - **The client itself.** nixpkgs' `dropbox` is a wrapper: on its first run
   it downloads the client from Dropbox into `~/.dropbox-dist`, where the
   client then keeps itself up to date.
-- **The account.** On that first run the client opens a browser to sign in.
-  Leave the folder where it proposes, `~/Dropbox`; it should then go
-  through the files already there instead of downloading them. If it
-  refuses a folder that already exists, give it
-  `~/mounts/central_home/martin` as the place to put its `Dropbox` folder,
-  which is the same one. None of this can be tried by the tests: it needs
-  the account.
+- **The account.** On that first run the client opens a browser to sign in;
+  nothing is synchronised until that is done. Leave the folder where it
+  proposes, `~/Dropbox`; it should then go through the files already there
+  instead of downloading them. If it refuses a folder that already exists,
+  give it `~/mounts/central_home/martin` as the place to put its `Dropbox`
+  folder, which is the same one. None of this can be tried by the tests: it
+  needs the account.
+- **Two of the client's preferences.** Turn off "Start Dropbox on system
+  startup": that is the client starting itself at login, without the
+  service's checks. (Its login entry, `~/.config/autostart/dropbox.desktop`,
+  is also held off by `dropbox.nix`, but the preference is the sure way.)
+  And selective sync is each client's own: if Ubuntu's leaves folders out,
+  leave the same ones out here, or this client fetches them into the shared
+  folder and Ubuntu's finds folders it was told not to have.
 
 Ubuntu's client and this one share the folder but each keeps its own record
 of what it has synchronised, and neither knows what the other did. Usually
@@ -623,8 +630,10 @@ file that has newly appeared, and is sent back up; a file changed on
 another device likewise can come out as a "conflicted copy" beside the
 newer one. Nothing is lost that way, but things return. The first sign-in
 here is the same case at its largest, the copy on the volume being as old
-as Ubuntu's last run: start Ubuntu and let its client finish first, so that
-the folder is current when this client first reads it.
+as Ubuntu's last run: start Ubuntu and let its client finish before signing
+in here, so that the folder is current when this client first reads it.
+(The rebuild that brings the client in also starts it, sign-in window and
+all; that window can wait.)
 
 The `bw://` remotes are Bitwarden secure-note references: `sshmount`
 resolves every one in a single `bw unlock` (one master-password prompt per

@@ -101,7 +101,14 @@ let
       "/home/martin/.config/systemd/user/${target}.wants/${unit}.service"
       "/home/martin/.config/systemd/user/${unit}.service"
     ])
-    (hostUserServices.${name} or { }));
+    (hostUserServices.${name} or { }))
+  ++ (hostOwnHomeFiles.${name} or [ ]);
+  # Other files in one machine's home directory only.
+  hostOwnHomeFiles = {
+    # Keeps the Dropbox client's own login entry switched off
+    # (hosts/animal/dropbox.nix).
+    animal = [ "/home/martin/.config/autostart/dropbox.desktop" ];
+  };
 
   # The Unison profile (home/martin/unison.nix), as the text that lands in
   # ~/.unison/default.prf, split into the folders it synchronises (in the
@@ -517,6 +524,12 @@ let
       # round that.
       dropbox-only-as-a-service =
         !(builtins.elem "dropbox" (systemPkgs metal ++ userPkgs metal ++ homePkgs metal));
+      # Nor the desktop: the client writes itself a login entry, which would
+      # start it with none of those conditions, so the entry is held off.
+      dropbox-not-started-by-the-desktop =
+        let entry = homeFileText metal ".config/autostart/dropbox.desktop"; in
+        entry != null
+        && builtins.elem "Hidden=true" (lib.splitString "\n" entry);
       # The 16TB drive (NTFS, shared with Windows) is mounted at boot, outside
       # /home/martin so that a service's own account can reach it, as martin's
       # to write to, and without holding the boot up when the drive is missing

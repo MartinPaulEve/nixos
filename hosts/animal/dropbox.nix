@@ -10,7 +10,8 @@
 #
 # The client is nixpkgs' `dropbox`: a wrapper that, the first time it runs,
 # downloads the real client from Dropbox into ~/.dropbox-dist, which then
-# keeps itself up to date there. Nothing of it is pinned by this repository.
+# keeps itself up to date there. This repository fixes only the version first
+# downloaded (nixpkgs names it), and that without a hash.
 # It is x86-only, which is one reason this is animal's and not every host's.
 #
 # It runs as a user service and is installed no other way — no launcher, no
@@ -27,6 +28,15 @@
 #   (journalctl --user -u dropbox).
 #
 # tests/animal_dropbox_vm.nix tries each of those on a running system.
+#
+# The client has a way in of its own, though: with its "Start Dropbox on
+# system startup" preference on, which is how it comes, it writes itself
+# ~/.config/autostart/dropbox.desktop, and the desktop would then start it at
+# login with none of the above. That entry is declared here with Hidden=true,
+# as remmina.nix does for Remmina's, and being a link into the Nix store it
+# cannot be written through. This is a second line, not a certainty — a
+# client that replaced the link rather than writing to it would win until
+# the next rebuild — so the preference is to be turned off as well (README.md).
 #
 # The account is not configuration: the first time it runs, the client opens
 # a browser to sign in. README.md has the steps.
@@ -72,5 +82,19 @@ in
 
     # With the desktop, not merely the login: the client has a tray icon.
     Install.WantedBy = [ "graphical-session.target" ];
+  };
+
+  # force: if the client has put a file of its own there, this replaces it.
+  home-manager.users.martin.xdg.configFile."autostart/dropbox.desktop" = {
+    force = true;
+    text = ''
+      [Desktop Entry]
+      Name=Dropbox
+      Comment=Started by the dropbox user service instead (hosts/animal/dropbox.nix)
+      Exec=systemctl --user start dropbox.service
+      Terminal=false
+      Type=Application
+      Hidden=true
+    '';
   };
 }
