@@ -88,17 +88,20 @@ let
     animal = [ "jellyfin" ]; # hosts/animal/jellyfin.nix
   };
 
-  # User services one machine has for its own disks, and the files behind
-  # them.
+  # User services one machine has for its own disks, each with the target
+  # that starts it, and the files behind them.
   hostUserServices = {
-    animal = [ "central-home-links" ]; # hosts/animal/central-home.nix
+    animal = {
+      central-home-links = "default.target"; # hosts/animal/central-home.nix
+      dropbox = "graphical-session.target"; # hosts/animal/dropbox.nix
+    };
   };
-  hostHomeFiles = name: lib.concatMap
-    (u: [
-      "/home/martin/.config/systemd/user/default.target.wants/${u}.service"
-      "/home/martin/.config/systemd/user/${u}.service"
+  hostHomeFiles = name: lib.concatLists (lib.mapAttrsToList
+    (unit: target: [
+      "/home/martin/.config/systemd/user/${target}.wants/${unit}.service"
+      "/home/martin/.config/systemd/user/${unit}.service"
     ])
-    (hostUserServices.${name} or [ ]);
+    (hostUserServices.${name} or { }));
 
   # The Unison profile (home/martin/unison.nix), as the text that lands in
   # ~/.unison/default.prf, split into the folders it synchronises (in the
@@ -367,7 +370,7 @@ let
         == sorted (vmOnlyUserServices ++ excludedMountServices metal);
       user-services-metal-only = only (userServices metal) (userServices vm)
         == sorted (lib.optional (hasNvidia metal) "transcribe"
-          ++ (hostUserServices.${name} or [ ]));
+          ++ builtins.attrNames (hostUserServices.${name} or { }));
       # A machine with the card to do it transcribes for itself, and only
       # for itself: no client of anything, and no network listener.
       transcribe-standalone-on-nvidia = !(hasNvidia metal)
@@ -496,6 +499,24 @@ let
         let unit = (hm metal).systemd.user.services.central-home-links; in
         unit.Unit.ConditionPathIsMountPoint == "/home/martin/mounts/central_home"
         && unit.Install.WantedBy == [ "default.target" ];
+      # The Dropbox client (hosts/animal/dropbox.nix) comes up with the
+      # desktop, which is where its tray icon lives.
+      dropbox-starts-with-the-desktop =
+        let unit = (hm metal).systemd.user.services.dropbox or null; in
+        unit != null
+        && unit.Install.WantedBy == [ "graphical-session.target" ];
+      # Its folder is the copy on the central home volume, so it runs only
+      # with that volume mounted and once ~/Dropbox has been linked onto it
+      # (tests/animal_dropbox_vm.nix tries what happens otherwise).
+      dropbox-waits-for-its-folder =
+        let unit = (hm metal).systemd.user.services.dropbox or null; in
+        unit != null
+        && unit.Unit.ConditionPathIsMountPoint == "/home/martin/mounts/central_home"
+        && builtins.elem "central-home-links.service" (lib.toList unit.Unit.After);
+      # Nothing else starts it: no launcher and no command, which would get
+      # round that.
+      dropbox-only-as-a-service =
+        !(builtins.elem "dropbox" (systemPkgs metal ++ userPkgs metal ++ homePkgs metal));
       # The 16TB drive (NTFS, shared with Windows) is mounted at boot, outside
       # /home/martin so that a service's own account can reach it, as martin's
       # to write to, and without holding the boot up when the drive is missing
