@@ -19,7 +19,8 @@ hosts/                     One directory per machine; the directory name is the 
     hardware-configuration.nix
   animal/                  Bare metal: AMD CPU + RTX 50-series card, dual boot via GRUB (see AMD64.md)
     default.nix            Hardware profiles, the USB hub quirk, PCIe power saving off, no waldorf mount
-    central-home.nix       The older home partition at ~/mounts/central_home; ~/Documents, ~/Music, ~/Pictures linked onto it
+    central-home.nix       The older home partition at ~/mounts/central_home; ~/Documents, ~/Music, ~/Pictures, ~/Dropbox linked onto it
+    dropbox.nix            The Dropbox client, as a user service, synchronising the copy of the folder on that partition
     storage.nix            The 16TB hard drive (NTFS, shared with Windows) at /srv/storage, linked as ~/mounts/storage
     jellyfin.nix           Jellyfin media server for the home network and the tailnet, serving /srv/storage/Library
     hardware-configuration.nix
@@ -94,6 +95,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     whipper/               Whipper config source
 tests/
   animal_bluetooth.nix     Checks animal's kernel and firmware can start its onboard Bluetooth adapter (builds; run by hand)
+  animal_dropbox_vm.nix    Boots a VM to check the Dropbox client starts only with ~/Dropbox linked onto the mounted volume (run by hand)
   animal_jellyfin_vm.nix   Boots VMs to check Jellyfin answers the home network and nobody outside it (run by hand)
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
@@ -554,8 +556,9 @@ no unit, no mountpoint, and `sshmount` does not know it. `animal` excludes
 at the same time. `animal` also has one local mount there: the older ext4
 home partition on its first NVMe drive is an ordinary boot-time mount at
 `~/mounts/central_home`, declared in `hosts/animal/central-home.nix`, which
-also links `~/Documents`, `~/Music` and `~/Pictures` onto the folders of the
-same name under `martin/` there (`journalctl --user -u central-home-links`).
+also links `~/Documents`, `~/Music`, `~/Pictures` and `~/Dropbox` onto the
+folders of the same name under `martin/` there
+(`journalctl --user -u central-home-links`).
 Its 16TB hard drive, an NTFS volume it shares with Windows, is a boot-time
 mount too, but at `/srv/storage` (`hosts/animal/storage.nix`), with
 `~/mounts/storage` only a link to it: nothing under `/home/martin` can be
@@ -579,6 +582,49 @@ volume unmountable when it hibernates, which its Fast Startup does on every
 shutdown unless turned off. Jellyfin's own settings (accounts, libraries,
 transcoding on the graphics card) are made in its web interface and kept in
 `/var/lib/jellyfin`, not in this repository.
+
+## Dropbox on animal
+
+`animal` runs the official Dropbox client (`hosts/animal/dropbox.nix`) as a
+user service, `dropbox`, which comes up with the desktop and puts its icon
+in the tray. Its folder is not a new one: `~/Dropbox` is a link onto
+`~/mounts/central_home/martin/Dropbox`, the copy the Ubuntu install on the
+same machine already keeps, so there is one copy on disk and nothing to
+fetch again.
+
+The service is the only way the client is started — there is no launcher
+and no `dropbox` command — because it checks the folder first. It does not
+start unless the volume is mounted and `~/Dropbox` is that link; started
+without them, the client would find its folder gone, or begin fetching all
+of it into the home directory. When it holds back it says why
+(`journalctl --user -u dropbox`), and `systemctl --user start dropbox`
+tries again. `tests/animal_dropbox_vm.nix` (its header says how) tries each
+case on a running system, with a stand-in for the client.
+
+Two things are not in this repository:
+
+- **The client itself.** nixpkgs' `dropbox` is a wrapper: on its first run
+  it downloads the client from Dropbox into `~/.dropbox-dist`, where the
+  client then keeps itself up to date.
+- **The account.** On that first run the client opens a browser to sign in.
+  Leave the folder where it proposes, `~/Dropbox`; it should then go
+  through the files already there instead of downloading them. If it
+  refuses a folder that already exists, give it
+  `~/mounts/central_home/martin` as the place to put its `Dropbox` folder,
+  which is the same one. None of this can be tried by the tests: it needs
+  the account.
+
+Ubuntu's client and this one share the folder but each keeps its own record
+of what it has synchronised, and neither knows what the other did. Usually
+that is harmless: whichever starts finds the files already as Dropbox has
+them. It shows when something changed elsewhere in between. A file deleted
+on another device after one client fetched it is, to the other client, a
+file that has newly appeared, and is sent back up; a file changed on
+another device likewise can come out as a "conflicted copy" beside the
+newer one. Nothing is lost that way, but things return. The first sign-in
+here is the same case at its largest, the copy on the volume being as old
+as Ubuntu's last run: start Ubuntu and let its client finish first, so that
+the folder is current when this client first reads it.
 
 The `bw://` remotes are Bitwarden secure-note references: `sshmount`
 resolves every one in a single `bw unlock` (one master-password prompt per

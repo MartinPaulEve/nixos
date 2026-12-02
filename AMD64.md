@@ -86,7 +86,7 @@ booted on AMD hardware yet.
   proposed from and pinned by hash. The adapter also needs kernel 7.1 or
   newer. `animal` imports it; `tests/animal_bluetooth.nix` checks that the
   kernel and firmware `animal` is built with fit each other.
-- `hosts/animal/` carries seven things of its own besides its hardware
+- `hosts/animal/` carries eight things of its own besides its hardware
   profiles: that hub quirk, `monitors.xml` (installed as
   `/etc/xdg/monitors.xml`, so the login screen knows the three-monitor layout
   and puts its dialog on the primary one — GDM never reads the copy in the
@@ -95,7 +95,10 @@ booted on AMD hardware yet.
   boot-time mount of the older ext4 home partition at
   `~/mounts/central_home`, `nofail` and with its ownership and permissions
   left exactly as found, plus a user service that links `~/Documents`,
-  `~/Music` and `~/Pictures` onto it), `storage.nix` (a boot-time mount
+  `~/Music`, `~/Pictures` and `~/Dropbox` onto it), `dropbox.nix` (the
+  Dropbox client as a user service, working on the copy of the folder on
+  that partition and started only when it is there;
+  `tests/animal_dropbox_vm.nix` tries it), `storage.nix` (a boot-time mount
   of the 16TB NTFS hard drive at `/srv/storage`, `nofail`), `jellyfin.nix`
   (a Jellyfin media server over the library on that drive, open to the home
   network and the tailnet only; `tests/animal_jellyfin_vm.nix` tries it),
@@ -172,7 +175,7 @@ groups, locale, keyboard, firewall or PAM settings.
 | Voice transcription | client: the Mac records and transcribes | standalone: records and transcribes itself, on the NVIDIA card (Parakeet) |
 | Tor Browser | nightly ARM build | stable release from nixpkgs |
 | Unison folders | the shared list in `home/martin/unison.nix` | the same, unless the host sets `unisonProfile.paths` (`animal` does) |
-| Services of its own | none | none, unless the host has a job besides being a desktop (`animal` runs Jellyfin) |
+| Services of its own | none | none, unless the host has a job besides being a desktop (`animal` runs Jellyfin, and the Dropbox client in the desktop session) |
 
 ## Hostnames and adding machines
 
@@ -311,6 +314,8 @@ up again or copied from the guest:
 - **Bitwarden.** Log in to the desktop app, enable its SSH agent in Settings,
   and run `bw login` once. Git commit signing and the sshfs mounts depend on
   it (see `home/martin/bitwarden.nix`).
+- **Dropbox** (on `animal` only). The client signs in through a browser the
+  first time it runs; see "Dropbox on animal" in `README.md` before doing so.
 - **Tailscale.** `sudo tailscale up`. The NAS mounts resolve over MagicDNS.
 - **YubiKey login.** Copy `~/.config/Yubico/u2f_keys` if you have enrolled a
   key, or enrol on the new machine with `pamu2fcfg`. Existing enrolments
