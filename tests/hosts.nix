@@ -229,9 +229,16 @@ let
 
   # GpgFrontend, the graphical front-end to GnuPG (modules/nixos/packages.nix):
   # on every machine, whichever processor it has.
-  gpgfrontendChecks = cfg: {
-    gpgfrontend-installed = builtins.elem "gpgfrontend" (systemPkgs cfg);
-  };
+  gpgfrontendChecks = cfg:
+    let pinentry = cfg.programs.gnupg.agent.pinentryPackage; in
+    {
+      gpgfrontend-installed = builtins.elem "gpgfrontend" (systemPkgs cfg);
+      # It looks along PATH for a graphical pinentry and warns at every start
+      # when there is none, so the one gpg-agent asks through is there to be
+      # found.
+      gpgfrontend-finds-the-agents-pinentry = pinentry != null
+        && builtins.elem (lib.getName pinentry) (systemPkgs cfg);
+    };
 
   # ~/Documents is not a real folder everywhere: on the guest it is a link to
   # the Mac's, on animal a link onto the central home volume. Unison refuses
