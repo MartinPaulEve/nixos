@@ -168,6 +168,58 @@ let
         platforms = [ "x86_64-linux" "aarch64-linux" ];
       };
     };
+
+  # GpgFrontend: graphical front-end to GnuPG (https://gpgfrontend.bktus.com).
+  # Not in nixpkgs: the packaging PR (NixOS/nixpkgs#259832) has been open
+  # since 2023, and a source build now means vendoring Rust crates and seven
+  # git submodules inside a CMake project. Upstream publishes an AppImage for
+  # each architecture instead, signed with the maintainer's OpenPGP key, so
+  # this wraps those, as holos does above. The image brings its own Qt and
+  # GpgME but no GnuPG: it drives the system's gpg and gpg-agent
+  # (security.nix), so it sees the same keyring and YubiKey as the terminal.
+  #
+  # Refresh on bump: update version and BOTH hashes. A hash only says the
+  # file is the one that was pinned, so check the signature of each download
+  # before pinning it; the key's fingerprint is on upstream's "Verify Your
+  # Download" page (12F7E8858CF15BEC9975FF3C5CA3DA246843FD03 since v2.1.5):
+  #   gpg --verify GpgFrontend-<version>-linux-<arch>.AppImage.sig \
+  #     GpgFrontend-<version>-linux-<arch>.AppImage
+  #   nix hash file --sri GpgFrontend-<version>-linux-<arch>.AppImage
+  # Both 2.2.6 images were checked this way.
+  gpgfrontend =
+    let
+      pname = "gpgfrontend";
+      version = "2.2.6";
+      arch = pkgs.stdenv.hostPlatform.uname.processor;
+      src = pkgs.fetchurl {
+        url = "https://github.com/saturneric/GpgFrontend/releases/download/v${version}/GpgFrontend-${version}-linux-${arch}.AppImage";
+        hash = {
+          x86_64 = "sha256-JvF5FbvVKWtZZZF5OvMJWtt+Ja7UU7qe0wxLkNLF/EY=";
+          aarch64 = "sha256-e89fx4fzRwn+8jFyG/RqoKjzqSA69M+TFEJ4AkfHdxw=";
+        }.${arch};
+      };
+      appimageContents = pkgs.appimageTools.extract { inherit pname version src; };
+    in
+    pkgs.appimageTools.wrapType2 {
+      inherit pname version src;
+      # The desktop entry already says `Exec=gpgfrontend %f`, which is the
+      # wrapper's name, so it is copied as it is, with its icons and the MIME
+      # type for the app's own profile files.
+      extraInstallCommands = ''
+        for dir in applications icons mime metainfo; do
+          mkdir -p "$out/share/$dir"
+          cp -r ${appimageContents}/usr/share/$dir/. "$out/share/$dir/"
+        done
+      '';
+      meta = {
+        description = "Graphical front-end to GnuPG";
+        homepage = "https://gpgfrontend.bktus.com";
+        license = lib.licenses.gpl3Plus;
+        mainProgram = "gpgfrontend";
+        platforms = [ "x86_64-linux" "aarch64-linux" ];
+        sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
+      };
+    };
 in
 {
   environment.systemPackages = with pkgs; [
@@ -316,11 +368,12 @@ in
     yubioath-flutter         # Yubico Authenticator: TOTP codes stored on the key
     age                      # Modern file encryption
     age-plugin-yubikey       # age identities held in the YubiKey's PIV slots
-    # NOTE: no OpenPGP entries are needed here — programs.gnupg.agent
-    # (security.nix) installs gnupg itself and runs gpg-agent, GNOME supplies
+    # NOTE: the OpenPGP stack itself needs no entries here: programs.gnupg.agent
+    # (security.nix) installs gnupg and runs gpg-agent, GNOME supplies
     # pinentry-gnome3, and pcscd (security.nix) covers smartcard/YubiKey
     # OpenPGP. gpa was tried as a GUI front-end and removed: it crashes at
     # startup on this system.
+    gpgfrontend              # Graphical front-end to GnuPG (AppImage wrap, built above)
 
     # --- Office & research ---
     libreoffice-fresh        # Office suite (UI language packs en-GB and en-US are compiled in)
