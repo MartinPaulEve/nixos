@@ -177,6 +177,9 @@ let
   # this wraps those, as holos does above. The image brings its own Qt and
   # GpgME but no GnuPG: it drives the system's gpg and gpg-agent
   # (security.nix), so it sees the same keyring and YubiKey as the terminal.
+  # The image leaves out Qt's Wayland shell plugins, so under GNOME it runs
+  # through XWayland: Qt tries Wayland, says so on stderr, and falls back by
+  # itself. Should a later image include them, nothing here needs changing.
   #
   # Refresh on bump: update version and BOTH hashes. A hash only says the
   # file is the one that was pinned, so check the signature of each download

@@ -152,7 +152,7 @@ function:
 | Build toolchain & C libraries | gcc, gnumake, binutils, cmake, ninja, meson, autoconf, automake, libtool, m4, patch, pkg-config, libmysqlclient, mariadb (+ connector headers), postgresql |
 | Web browsers & automation | chromium, tor-browser, puppeteer-cli, chromedriver |
 | Networking & VPN | tailscale, tailscale-systray, openvpn3, tcpdump |
-| Security & authentication | 1Password (GUI + CLI), Bitwarden (GUI + CLI), YubiKey tooling (yubikey-manager, pam_u2f, libfido2, Yubico Authenticator, age + age-plugin-yubikey; see docs/yubikey.md and docs/yubikey-usage.md) |
+| Security & authentication | 1Password (GUI + CLI), Bitwarden (GUI + CLI), GpgFrontend, YubiKey tooling (yubikey-manager, pam_u2f, libfido2, Yubico Authenticator, age + age-plugin-yubikey; see docs/yubikey.md and docs/yubikey-usage.md) |
 | Office & research | libreoffice-fresh, zotero, pdftk |
 | Graphics & media | audacity, gimp-with-plugins, rhythmbox, vlc, ymuse, yt-dlp |
 | Communication | signal-desktop, telegram-desktop, holos |
@@ -233,12 +233,27 @@ plugin — so Last.fm support is always available under Preferences → Plugins.
 The Last.fm account login itself is interactive (the plugin's preferences
 pane) and its session key is per-user state outside this repo.
 
-No OpenPGP packages appear in the list because the stack is assembled
+The OpenPGP stack itself is not in the list because it is assembled
 elsewhere: `programs.gnupg.agent` in `modules/nixos/security.nix` installs
 GnuPG itself and runs `gpg-agent`, which doubles as the SSH agent; GNOME's
 desktop module supplies `pinentry-gnome3` for passphrase prompts; and `pcscd`
 (also `security.nix`) provides the smartcard access used for OpenPGP keys on a
-YubiKey. (`gpa` was tried as a graphical front-end and removed again — it
+YubiKey.
+
+The graphical front-end to all of that is
+[GpgFrontend](https://gpgfrontend.bktus.com) ("Gpg Frontend" in the app
+menu). It is not in nixpkgs, so `packages.nix` wraps upstream's AppImage, one
+per architecture, each pinned by hash after its OpenPGP signature was checked
+against the maintainer's key; the comment there has the commands to repeat on
+a version bump. The image carries its own Qt but no GnuPG: it works on the
+system's `gpg`, agent and `~/.gnupg`, so it shows the same keys, and the same
+YubiKey, as the terminal does. Two things follow from how it is built.
+It looks along `PATH` for a graphical pinentry and warns at every start when
+it finds none, so the agent's pinentry package is installed system-wide as
+well, purely to be found. And the image leaves out Qt's Wayland shell
+plugins, so under GNOME it runs through XWayland; Qt falls back to that by
+itself, with a few `qt.qpa.wayland` lines on stderr when started from a
+terminal. (`gpa` was tried as a front-end first and removed again: it
 crashes at startup on this system.)
 
 Sublime Text plugins are pinned declaratively in `home/martin/sublime.nix`
