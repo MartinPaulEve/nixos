@@ -240,6 +240,25 @@ let
         && builtins.elem (lib.getName pinentry) (systemPkgs cfg);
     };
 
+  # PHP (modules/nixos/packages.nix) is the 8.6 series, from 8.6.1 on, on
+  # every machine, and Composer runs on that same interpreter rather than on
+  # whichever PHP its own package set would bring along.
+  phpChecks = cfg:
+    let
+      named = n: lib.findFirst (p: lib.getName p == n) null cfg.environment.systemPackages;
+      php = named "php-with-extensions";
+      composer = named "composer";
+    in
+    {
+      php-is-8-6 = php != null
+        && lib.versions.majorMinor php.version == "8.6"
+        && lib.versionAtLeast php.version "8.6.1";
+      composer-runs-on-the-same-php = php != null && composer != null
+        && builtins.any
+          (input: lib.getName input == "php-with-extensions" && input.version == php.version)
+          (composer.buildInputs ++ composer.nativeBuildInputs);
+    };
+
   # ~/Documents is not a real folder everywhere: on the guest it is a link to
   # the Mac's, on animal a link onto the central home volume. Unison refuses
   # to look inside a link ("Documents is not a directory in one of the
@@ -589,7 +608,8 @@ in
 vmChecks
 // lib.concatMapAttrs
   (name: cfg: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
-    (immurokChecks cfg // gpgfrontendChecks cfg // unisonChecks cfg // espansoChecks cfg
+    (immurokChecks cfg // gpgfrontendChecks cfg // phpChecks cfg // unisonChecks cfg
+      // espansoChecks cfg
       // kernelChecks name))
   everyHost
 // lib.concatMapAttrs
