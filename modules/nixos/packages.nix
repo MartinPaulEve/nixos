@@ -17,6 +17,13 @@ let
     };
   };
 
+  # The package set PHP comes from: the nixos-26.11 branch (the nixpkgs-php
+  # input, see flake.nix), since PHP 8.6 is not in the 26.05 branch the rest
+  # of the system is built from. Only the two PHP lines below use it. They
+  # bring that branch's own copies of the libraries PHP links against, which
+  # sit beside the system's in the store and affect nothing else.
+  pkgs-php = inputs.nixpkgs-php.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+
   # Tor Browser only exists upstream as official stable binaries for
   # x86_64/i686 Linux. On the aarch64 host we use the Tor Project's official
   # *nightly* aarch64 build: running the x86_64 stable through QEMU user-mode
@@ -270,13 +277,15 @@ in
     jdk                      # Java Development Kit
     uv                       # Fast Python package / project manager
     bundler                  # Ruby dependency manager
-    # PHP is pinned to the php85 attribute rather than nixpkgs' default `php`
+    # PHP is pinned to the php86 attribute rather than nixpkgs' default `php`
     # alias (8.4 at the time of writing), so the version is explicit here.
     # Composer must come from the matching phpNNPackages set so it runs on
-    # the same interpreter. On a nixpkgs bump, check whether a newer phpNN
-    # exists and move both lines together.
-    php85                    # PHP 8.5 interpreter (CLI)
-    php85Packages.composer   # PHP dependency manager
+    # the same interpreter. Both come from pkgs-php, the newer nixpkgs branch
+    # defined above, because the system's own branch stops at 8.5. On a
+    # nixpkgs bump, check whether a newer phpNN exists and move both lines
+    # together.
+    pkgs-php.php86                   # PHP 8.6 interpreter (CLI)
+    pkgs-php.php86Packages.composer  # PHP dependency manager
     subversion               # Subversion version control (svn)
     (jekyll.override {       # Static site generator; full variant bundles
       withOptionalDependencies = true;  # jekyll-feed etc. needed by the blog

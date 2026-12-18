@@ -8,6 +8,15 @@
     # release channel; `nix flake update nixpkgs` moves the whole system forward.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
+    # The next release branch, for PHP alone: PHP 8.6 arrived after 26.05 was
+    # cut and is not backported to it, so php86 and its Composer are taken
+    # from here (modules/nixos/packages.nix) while everything else stays on
+    # the branch above. It moves with nixpkgs in scripts/update.sh, so PHP
+    # gets its point releases on the same schedule. Delete this input, and
+    # take php86 from the ordinary package set, once `nixpkgs` itself is on
+    # 26.11 or later.
+    nixpkgs-php.url = "github:NixOS/nixpkgs/nixos-26.11";
+
     # Manages the per-user environment (dotfiles, shell, GNOME settings, …) as a
     # NixOS module, so the system and user config build and switch together.
     # `follows` pins it to our nixpkgs above, keeping a single nixpkgs in the closure.
