@@ -135,7 +135,7 @@ generations older than 14 days and collects garbage, another hard-links
 duplicate store files, and the boot menu lists the last 10 generations.
 
 Outside the flake: `~/.local/share/mpe-transcribe` is a plain clone
-(`git pull`); `sequoia-cli` and `holos` are hash-pinned in `packages.nix` and
+(`git pull`); `sequoia-cli` and `gpgfrontend` are hash-pinned in `packages.nix` and
 need manual version bumps; Firefox extensions and `uv`-managed Pythons update
 themselves.
 
@@ -158,7 +158,7 @@ function:
 | Security & authentication | 1Password (GUI + CLI), Bitwarden (GUI + CLI), GpgFrontend, YubiKey tooling (yubikey-manager, pam_u2f, libfido2, Yubico Authenticator, age + age-plugin-yubikey; see docs/yubikey.md and docs/yubikey-usage.md) |
 | Office & research | libreoffice-fresh, zotero, pdftk |
 | Graphics & media | audacity, gimp-with-plugins, rhythmbox, vlc, ymuse, yt-dlp |
-| Communication | signal-desktop, telegram-desktop, holos |
+| Communication | signal-desktop, telegram-desktop |
 | System & disk utilities | libnotify, xclip, file-roller, gparted, safeeyes, remmina |
 | Miscellaneous | herdr, worksummary |
 
@@ -305,15 +305,6 @@ nixpkgs. It is distributed only on npm, but the published tarball is a single
 self-contained `bun build` bundle, so `packages.nix` just fetches it by hash and
 wraps it with node — no npm install step. On a version bump, update the version
 and hash (`nix store prefetch-file <tarball-url>`).
-
-`holos` (the desktop client for holos.social) is also not in nixpkgs — the
-nixpkgs attribute of that name is the unrelated holos.run platform CLI.
-Upstream ships prebuilt binaries only, with separate builds per architecture,
-so `packages.nix` fetches the matching official AppImage (x64 on the
-bare-metal amd64 host, arm64 on the aarch64 VM) and wraps it with
-`appimageTools.wrapType2`, copying the desktop entry and icon out of the image
-so GNOME can launch it. On a version bump, update the version and both hashes
-(`nix store prefetch-file <url>`).
 
 `programs.nix-ld.enable` is set in `packages.nix` so prebuilt, non-Nix ELF
 binaries can find a dynamic loader at the FHS `/lib64/ld-linux` path NixOS

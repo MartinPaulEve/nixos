@@ -23,10 +23,9 @@ booted on AMD hardware yet.
 - **Verified.** The `nixos-amd64` system evaluates completely, so every
   package in the configuration exists for x86_64. The third-party flake inputs
   (`claude-code`, `herdr`, `worksummary`) all publish x86_64 packages. The
-  x86_64 Holos AppImage hash in `packages.nix` matches the file upstream
-  serves today. The NVIDIA driver (595.71.05) is not marked broken for the
-  configured kernel (7.3.4). All parity checks pass, and a throwaway second
-  host directory was picked up and passed the same checks with no other edits.
+  NVIDIA driver (595.71.05) is not marked broken for the configured kernel
+  (7.3.4). All parity checks pass, and a throwaway second host directory was
+  picked up and passed the same checks with no other edits.
 - **Verified.** The Parallels guest is unchanged. Comparing the `nixos` system
   derivation before and after this work, the only difference is the path of
   the repository source itself; no package, unit, file or setting changed.
@@ -148,7 +147,7 @@ architecture, and need no change:
   standalone — its own microphone, its own GPU — on a machine with an NVIDIA
   card.
 - `modules/nixos/packages.nix`: Tor Browser (stable release on x86_64, nightly
-  ARM build on the guest) and Holos (per-architecture AppImage).
+  ARM build on the guest) and GpgFrontend (per-architecture AppImage).
 
 ## How the guest and a bare-metal host differ
 
@@ -407,4 +406,4 @@ For a new hardware-specific setting, follow the existing pattern:
   The bootloader choice (`grub.nix`) works the same way.
 - Something one machine alone needs: put it in that host's `default.nix`.
 - A package that differs by architecture: branch on
-  `pkgs.stdenv.hostPlatform.isx86_64`, as Tor Browser and Holos do.
+  `pkgs.stdenv.hostPlatform.isx86_64`, as Tor Browser does.
