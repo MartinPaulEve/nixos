@@ -12,7 +12,7 @@ across by hand.
 ## Layout
 
 ```
-flake.nix                  Flake inputs (nixpkgs, home-manager, herdr, worksummary, claude-code); one output per hosts/ directory
+flake.nix                  Flake inputs (nixpkgs, nixpkgs-php, home-manager, herdr, worksummary, claude-code); one output per hosts/ directory
 hosts/                     One directory per machine; the directory name is the hostname
   nixos/                   The aarch64 Parallels guest
     default.nix            Hardware scan + virtio early KMS
@@ -100,11 +100,12 @@ tests/
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
+  update_test.sh           Tests for which inputs scripts/update.sh updates
 scripts/                   Environment-management commands (on PATH; see scripts/README.md)
   install.sh               Set a machine up from a base NixOS install: asks for hostname + hardware, writes hosts/<name>
   build_aarch64_mac.sh     Rebuild + switch the Mac/Parallels guest
   build_amd64_metal.sh     Rebuild + switch a bare-metal machine (output chosen by hostname)
-  update.sh                Update nixpkgs + home-manager, rebuild this machine, show what changed
+  update.sh                Update nixpkgs, nixpkgs-php + home-manager, rebuild this machine, show what changed
   check_hosts.sh           Check the two hosts still evaluate to the same packages and home
   build_x86_vm_spice.sh    Build the x86_64 SPICE test VM
   vm_start.sh              Start the test VM (headless, SPICE on localhost:5930)
@@ -117,15 +118,17 @@ scripts/                   Environment-management commands (on PATH; see scripts
 Security fixes reach a NixOS system one way only: the `nixpkgs` input moves to
 a newer commit of the stable branch (`nixos-26.05`, where upstream backports
 patches) and the system is rebuilt. Nothing updates in the background. Run
-`update.sh` about once a week and after any serious CVE; it updates `nixpkgs`
-and `home-manager`, commits the lock, rebuilds, and prints the closure diff
+`update.sh` about once a week and after any serious CVE; it updates `nixpkgs`,
+`nixpkgs-php` (the newer branch PHP alone is taken from, see below) and
+`home-manager`, commits the lock, rebuilds, and prints the closure diff
 and whether a reboot is needed for a new kernel. `update.sh --all` also pulls
 the latest `claude-code`, `herdr` and `worksummary`.
 
 Each stable release is supported for about a month after the next one ships
 (releases land in May and November). Moving to a new release means changing
 the `nixpkgs` and `home-manager` branch names in `flake.nix`, then
-`update.sh --rebuild`; try it in the x86 test VM first.
+`update.sh --rebuild`; try it in the x86 test VM first. From 26.11 on, the
+`nixpkgs-php` input can go at the same time: `flake.nix` says how.
 
 Housekeeping is automatic (`modules/nixos/nix.nix`): a weekly timer deletes
 generations older than 14 days and collects garbage, another hard-links
@@ -148,7 +151,7 @@ function:
 | Terminal / shell | eza, btop, zellij, fastfetch, byobu, tmux |
 | File sync & dotfiles | rsync, unison, stow |
 | Editors & IDEs | JetBrains PyCharm / PhpStorm / WebStorm, Sublime Text, Obsidian, inlyne |
-| Development tooling | jdk, uv, bundler, php (8.5, pinned via `php85`), composer, subversion, jekyll, imagemagick, exiftool, commonmeta, sequoia-cli, commitizen, github-cli, awscli2, claude-code (flake, always-latest), codex |
+| Development tooling | jdk, uv, bundler, php (8.6, pinned via `php86`), composer, subversion, jekyll, imagemagick, exiftool, commonmeta, sequoia-cli, commitizen, github-cli, awscli2, claude-code (flake, always-latest), codex |
 | Build toolchain & C libraries | gcc, gnumake, binutils, cmake, ninja, meson, autoconf, automake, libtool, m4, patch, pkg-config, libmysqlclient, mariadb (+ connector headers), postgresql |
 | Web browsers & automation | chromium, tor-browser, puppeteer-cli, chromedriver |
 | Networking & VPN | tailscale, tailscale-systray, openvpn3, tcpdump |
@@ -215,6 +218,12 @@ one on the motherboard, a MediaTek MT7927. That adapter needs a kernel from
 says where it comes from and when it can be deleted. After a kernel or
 firmware update, `tests/animal_bluetooth.nix` (its header says how) checks
 that the two still fit each other.
+
+PHP and Composer are the one thing not built from the system's own nixpkgs
+branch. PHP 8.6 came out after `nixos-26.05` was cut and is not backported to
+it, so `php86` and its Composer come from `nixos-26.11` through a second
+input, `nixpkgs-php`; nothing else uses it. `tests/update_test.sh` checks
+that the weekly update still covers it.
 
 Sublime Text is pulled from a dedicated `pkgs` instance that permits the
 insecure OpenSSL 1.1 it depends on, scoped so the exception never applies to
