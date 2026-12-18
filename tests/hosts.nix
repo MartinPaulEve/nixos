@@ -227,6 +227,12 @@ let
         == [ "polkit-1" "sudo" ];
     };
 
+  # GpgFrontend, the graphical front-end to GnuPG (modules/nixos/packages.nix):
+  # on every machine, whichever processor it has.
+  gpgfrontendChecks = cfg: {
+    gpgfrontend-installed = builtins.elem "gpgfrontend" (systemPkgs cfg);
+  };
+
   # ~/Documents is not a real folder everywhere: on the guest it is a link to
   # the Mac's, on animal a link onto the central home volume. Unison refuses
   # to look inside a link ("Documents is not a directory in one of the
@@ -576,7 +582,8 @@ in
 vmChecks
 // lib.concatMapAttrs
   (name: cfg: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
-    (immurokChecks cfg // unisonChecks cfg // espansoChecks cfg // kernelChecks name))
+    (immurokChecks cfg // gpgfrontendChecks cfg // unisonChecks cfg // espansoChecks cfg
+      // kernelChecks name))
   everyHost
 // lib.concatMapAttrs
   (name: host: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
