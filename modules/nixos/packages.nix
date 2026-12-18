@@ -1,5 +1,5 @@
 # System-wide packages and package-related activation.
-{ pkgs, inputs, lib, ... }:
+{ config, pkgs, inputs, lib, ... }:
 
 let
   # A pkgs instance that permits the insecure packages some apps depend on:
@@ -374,6 +374,12 @@ in
     # OpenPGP. gpa was tried as a GUI front-end and removed: it crashes at
     # startup on this system.
     gpgfrontend              # Graphical front-end to GnuPG (AppImage wrap, built above)
+    # GpgFrontend looks along PATH for a graphical pinentry by name and warns
+    # at every start when it finds none. gpg-agent is given its pinentry by
+    # store path (/etc/gnupg/gpg-agent.conf), which puts nothing on PATH, so
+    # the same package is installed here to be found. Nothing changes for the
+    # agent itself.
+    config.programs.gnupg.agent.pinentryPackage  # pinentry-gnome3 under GNOME
 
     # --- Office & research ---
     libreoffice-fresh        # Office suite (UI language packs en-GB and en-US are compiled in)
