@@ -34,6 +34,8 @@
     # Jellyfin, serving the media library on that drive to the home network
     # and the tailnet.
     ./jellyfin.nix
+    # Who may log in over SSH, and with what kind of key.
+    ./ssh.nix
   ];
 
   # NVIDIA's open kernel module (required for the RTX 50 series) instead of

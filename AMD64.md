@@ -85,7 +85,7 @@ booted on AMD hardware yet.
   proposed from and pinned by hash. The adapter also needs kernel 7.1 or
   newer. `animal` imports it; `tests/animal_bluetooth.nix` checks that the
   kernel and firmware `animal` is built with fit each other.
-- `hosts/animal/` carries eight things of its own besides its hardware
+- `hosts/animal/` carries nine things of its own besides its hardware
   profiles: that hub quirk, `monitors.xml` (installed as
   `/etc/xdg/monitors.xml`, so the login screen knows the three-monitor layout
   and puts its dialog on the primary one — GDM never reads the copy in the
@@ -101,7 +101,9 @@ booted on AMD hardware yet.
   of the 16TB NTFS hard drive at `/srv/storage`, `nofail`), `jellyfin.nix`
   (a Jellyfin media server over the library on that drive, open to the home
   network and the tailnet only; `tests/animal_jellyfin_vm.nix` tries it),
-  and two kernel parameters against
+  `ssh.nix` (its own list of keys that may log in over SSH, post-quantum
+  ones only, and a post-quantum host key; `tests/animal_ssh_vm.nix` tries
+  it), and two kernel parameters against
   the system drive dropping off the bus, which it has done three times:
   `pcie_aspm.policy=performance` (no PCIe link power saving, carried over
   from that Ubuntu install) and `nvme_core.default_ps_max_latency_us=0` (no

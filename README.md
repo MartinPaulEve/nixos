@@ -23,6 +23,7 @@ hosts/                     One directory per machine; the directory name is the 
     dropbox.nix            The Dropbox client, as a user service, synchronising the copy of the folder on that partition
     storage.nix            The 16TB hard drive (NTFS, shared with Windows) at /srv/storage, linked as ~/mounts/storage
     jellyfin.nix           Jellyfin media server for the home network and the tailnet, serving /srv/storage/Library
+    ssh.nix                SSH logins: the laptop's post-quantum key and nothing from ~/.ssh/authorized_keys; a post-quantum host key
     hardware-configuration.nix
     monitors.xml           Three-monitor layout for the login screen (installed as /etc/xdg/monitors.xml)
   nixos-amd64/             Bare metal: AMD CPU + NVIDIA card (see AMD64.md); copy it to add a machine
@@ -56,7 +57,7 @@ modules/
     security.nix           SSH, 1Password, YubiKey, GnuPG
     shutdown.nix           Shutdown latency fixes (caps user-service stop timeouts)
     transcribe.nix         Runtime deps for mpe-transcribe voice transcription (ydotool, clipboard, groups)
-    users.nix              User accounts, login shell, SSH authorized keys
+    users.nix              User accounts, login shell, SSH authorized keys (a host can have its own list)
     virtualisation.nix     Docker
     vm.nix                 QEMU/SPICE test-VM variant (build-vm only; never affects the real system)
 home/                      Home Manager wiring, attached as a NixOS module
@@ -97,6 +98,7 @@ tests/
   animal_bluetooth.nix     Checks animal's kernel and firmware can start its onboard Bluetooth adapter (builds; run by hand)
   animal_dropbox_vm.nix    Boots a VM to check the Dropbox client starts only with ~/Dropbox linked onto the mounted volume (run by hand)
   animal_jellyfin_vm.nix   Boots VMs to check Jellyfin answers the home network and nobody outside it (run by hand)
+  animal_ssh_vm.nix        Boots VMs to check which SSH keys get in to animal (run by hand)
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
@@ -597,6 +599,28 @@ volume unmountable when it hibernates, which its Fast Startup does on every
 shutdown unless turned off. Jellyfin's own settings (accounts, libraries,
 transcoding on the graphics card) are made in its web interface and kept in
 `/var/lib/jellyfin`, not in this repository.
+
+## SSH into animal
+
+Every machine runs sshd with passwords off (`modules/nixos/security.nix`),
+so a key on the list in `modules/nixos/users.nix` is the only way in.
+`animal` has a list of its own (`hosts/animal/ssh.nix`), holding one key:
+the laptop's post-quantum one, an ML-DSA-44 + Ed25519 hybrid
+(`ssh-mldsa44-ed25519`, which needs OpenSSH 10.6 at both ends). To let
+another machine in, make it a key of that kind
+(`ssh-keygen -t mldsa44-ed25519`), add the public half to the list and
+rebuild.
+
+The list in the repository is the whole of it. Elsewhere sshd also reads
+`~/.ssh/authorized_keys`; on `animal` it does not, so a key added there by
+hand does nothing.
+
+`animal` also has a post-quantum host key,
+`/etc/ssh/ssh_host_mldsa44_ed25519_key`, made the first time sshd starts
+with it configured. A machine that already knew `animal` by an older key is
+handed the new one the next time it logs in and records it by itself.
+`tests/animal_ssh_vm.nix` (its header says how) boots two small machines
+and tries all of this.
 
 ## Dropbox on animal
 

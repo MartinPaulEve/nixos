@@ -593,6 +593,21 @@ let
         && !(builtins.elem 8096 metal.networking.firewall.allowedTCPPorts)
         && builtins.elem metal.services.tailscale.interfaceName
           metal.networking.firewall.trustedInterfaces;
+      # Logging in over SSH takes a post-quantum key (hosts/animal/ssh.nix;
+      # tests/animal_ssh_vm.nix tries it on a running system). No other kind
+      # of key is on the list...
+      ssh-login-keys-are-post-quantum =
+        let keys = metal.users.users.martin.openssh.authorizedKeys.keys; in
+        keys != [ ]
+        && builtins.all (lib.hasPrefix "ssh-mldsa44-ed25519 ") keys;
+      # ...and the list is the one in this repository: a key added by hand
+      # to ~/.ssh/authorized_keys opens nothing.
+      ssh-login-keys-from-this-repository-only =
+        !metal.services.openssh.authorizedKeysInHomedir;
+      # The machine proves who it is with a post-quantum key as well.
+      ssh-post-quantum-host-key = builtins.any
+        (key: key.type == "mldsa44-ed25519")
+        metal.services.openssh.hostKeys;
       # PCIe link power saving stays off, as on this machine's Ubuntu install
       # (hosts/animal/default.nix has the story).
       pcie-links-stay-awake =

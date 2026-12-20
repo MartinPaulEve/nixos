@@ -25,7 +25,9 @@
 
     # Public keys accepted for SSH login. security.nix disables password and
     # keyboard-interactive auth, so a key listed here is the only way in.
-    openssh.authorizedKeys.keys = [
+    # A default: a machine with a list of its own has that list instead
+    # (animal, in hosts/animal/ssh.nix).
+    openssh.authorizedKeys.keys = lib.mkDefault [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKKjbi7dBrGRlTGDhWb5cPshqCdNkIos+Z5wwM6ijIXN martin@eve.gd"
     ];
 
