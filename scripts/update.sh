@@ -15,7 +15,8 @@
 #      so if the kernel moved, since a switch alone keeps the old kernel running.
 #
 # Usage:
-#   update.sh                 update nixpkgs + home-manager (the security path)
+#   update.sh                 update nixpkgs, nixpkgs-php + home-manager (the
+#                             security path)
 #   update.sh --all           update every flake input
 #   update.sh INPUT...        update only the named inputs
 #   update.sh --rebuild       rebuild even if the lock did not change
@@ -34,7 +35,7 @@ usage() {
   sed -n '/^# Usage:/,/^#$/p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-inputs=(nixpkgs home-manager)
+inputs=(nixpkgs nixpkgs-php home-manager)
 named=()
 all=0
 force_rebuild=0

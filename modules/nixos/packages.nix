@@ -1,5 +1,5 @@
 # System-wide packages and package-related activation.
-{ pkgs, inputs, lib, ... }:
+{ config, pkgs, inputs, lib, ... }:
 
 let
   # A pkgs instance that permits the insecure packages some apps depend on:
@@ -16,6 +16,13 @@ let
       ];
     };
   };
+
+  # The package set PHP comes from: the nixos-26.11 branch (the nixpkgs-php
+  # input, see flake.nix), since PHP 8.6 is not in the 26.05 branch the rest
+  # of the system is built from. Only the two PHP lines below use it. They
+  # bring that branch's own copies of the libraries PHP links against, which
+  # sit beside the system's in the store and affect nothing else.
+  pkgs-php = inputs.nixpkgs-php.legacyPackages.${pkgs.stdenv.hostPlatform.system};
 
   # Tor Browser only exists upstream as official stable binaries for
   # x86_64/i686 Linux. On the aarch64 host we use the Tor Project's official
@@ -121,51 +128,59 @@ let
     };
   };
 
-  # holos: Electron desktop client for holos.social. Not in nixpkgs — the
-  # nixpkgs `holos` attribute is the unrelated holos.run platform CLI. Upstream
-  # ships binaries only (https://holos.social/download), with separate builds
-  # per architecture: the plain AppImage is x64 (for the bare-metal amd64
-  # host), the -arm64 one covers the aarch64 VM. wrapType2 runs the AppImage's
-  # payload in an FHS env; the desktop entry and icon are copied out of the
-  # image so GNOME can launch and pin it. Refresh on bump: update version and
-  # BOTH hashes (`nix store prefetch-file <url>`).
-  holos =
+  # GpgFrontend: graphical front-end to GnuPG (https://gpgfrontend.bktus.com).
+  # Not in nixpkgs: the packaging PR (NixOS/nixpkgs#259832) has been open
+  # since 2023, and a source build now means vendoring Rust crates and seven
+  # git submodules inside a CMake project. Upstream publishes an AppImage for
+  # each architecture instead, signed with the maintainer's OpenPGP key, so
+  # this wraps those: wrapType2 runs the image's payload in an FHS env. The
+  # image brings its own Qt and GpgME but no GnuPG: it drives the system's
+  # gpg and gpg-agent (security.nix), so it sees the same keyring and YubiKey
+  # as the terminal.
+  # The image leaves out Qt's Wayland shell plugins, so under GNOME it runs
+  # through XWayland: Qt tries Wayland, says so on stderr, and falls back by
+  # itself. Should a later image include them, nothing here needs changing.
+  #
+  # Refresh on bump: update version and BOTH hashes. A hash only says the
+  # file is the one that was pinned, so check the signature of each download
+  # before pinning it; the key's fingerprint is on upstream's "Verify Your
+  # Download" page (12F7E8858CF15BEC9975FF3C5CA3DA246843FD03 since v2.1.5):
+  #   gpg --verify GpgFrontend-<version>-linux-<arch>.AppImage.sig \
+  #     GpgFrontend-<version>-linux-<arch>.AppImage
+  #   nix hash file --sri GpgFrontend-<version>-linux-<arch>.AppImage
+  # Both 2.2.6 images were checked this way.
+  gpgfrontend =
     let
-      pname = "holos";
-      version = "1.15.0";
-      src =
-        if pkgs.stdenv.hostPlatform.isx86_64
-        then
-          pkgs.fetchurl
-            {
-              url = "https://files.fedilab.app/holos-desktop/Holos-${version}.AppImage";
-              hash = "sha256-Z0WEQHOsnAI3TporuM7ADsA6x68nNNnbPW2grLmDVkA=";
-            }
-        else
-          pkgs.fetchurl {
-            url = "https://files.fedilab.app/holos-desktop/Holos-${version}-arm64.AppImage";
-            hash = "sha256-BVjOviokCTuEUcaEX1Ib2Uu11XOMMIZYxcGnXXKsBl8=";
-          };
+      pname = "gpgfrontend";
+      version = "2.2.6";
+      arch = pkgs.stdenv.hostPlatform.uname.processor;
+      src = pkgs.fetchurl {
+        url = "https://github.com/saturneric/GpgFrontend/releases/download/v${version}/GpgFrontend-${version}-linux-${arch}.AppImage";
+        hash = {
+          x86_64 = "sha256-JvF5FbvVKWtZZZF5OvMJWtt+Ja7UU7qe0wxLkNLF/EY=";
+          aarch64 = "sha256-e89fx4fzRwn+8jFyG/RqoKjzqSA69M+TFEJ4AkfHdxw=";
+        }.${arch};
+      };
       appimageContents = pkgs.appimageTools.extract { inherit pname version src; };
     in
     pkgs.appimageTools.wrapType2 {
       inherit pname version src;
-      # Keep upstream's Exec flags (--no-sandbox %U) but point it at the
-      # wrapper binary instead of the AppImage-internal AppRun.
+      # The desktop entry already says `Exec=gpgfrontend %f`, which is the
+      # wrapper's name, so it is copied as it is, with its icons and the MIME
+      # type for the app's own profile files.
       extraInstallCommands = ''
-        install -Dm444 ${appimageContents}/holos.desktop \
-          "$out/share/applications/holos.desktop"
-        substituteInPlace "$out/share/applications/holos.desktop" \
-          --replace-fail 'Exec=AppRun' 'Exec=holos'
-        install -Dm444 \
-          ${appimageContents}/usr/share/icons/hicolor/1024x1024/apps/holos.png \
-          "$out/share/icons/hicolor/1024x1024/apps/holos.png"
+        for dir in applications icons mime metainfo; do
+          mkdir -p "$out/share/$dir"
+          cp -r ${appimageContents}/usr/share/$dir/. "$out/share/$dir/"
+        done
       '';
       meta = {
-        description = "Desktop client for holos.social";
-        homepage = "https://holos.social";
-        mainProgram = "holos";
+        description = "Graphical front-end to GnuPG";
+        homepage = "https://gpgfrontend.bktus.com";
+        license = lib.licenses.gpl3Plus;
+        mainProgram = "gpgfrontend";
         platforms = [ "x86_64-linux" "aarch64-linux" ];
+        sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
       };
     };
 in
@@ -215,13 +230,15 @@ in
     jdk                      # Java Development Kit
     uv                       # Fast Python package / project manager
     bundler                  # Ruby dependency manager
-    # PHP is pinned to the php85 attribute rather than nixpkgs' default `php`
+    # PHP is pinned to the php86 attribute rather than nixpkgs' default `php`
     # alias (8.4 at the time of writing), so the version is explicit here.
     # Composer must come from the matching phpNNPackages set so it runs on
-    # the same interpreter. On a nixpkgs bump, check whether a newer phpNN
-    # exists and move both lines together.
-    php85                    # PHP 8.5 interpreter (CLI)
-    php85Packages.composer   # PHP dependency manager
+    # the same interpreter. Both come from pkgs-php, the newer nixpkgs branch
+    # defined above, because the system's own branch stops at 8.5. On a
+    # nixpkgs bump, check whether a newer phpNN exists and move both lines
+    # together.
+    pkgs-php.php86                   # PHP 8.6 interpreter (CLI)
+    pkgs-php.php86Packages.composer  # PHP dependency manager
     subversion               # Subversion version control (svn)
     (jekyll.override {       # Static site generator; full variant bundles
       withOptionalDependencies = true;  # jekyll-feed etc. needed by the blog
@@ -316,11 +333,18 @@ in
     yubioath-flutter         # Yubico Authenticator: TOTP codes stored on the key
     age                      # Modern file encryption
     age-plugin-yubikey       # age identities held in the YubiKey's PIV slots
-    # NOTE: no OpenPGP entries are needed here — programs.gnupg.agent
-    # (security.nix) installs gnupg itself and runs gpg-agent, GNOME supplies
+    # NOTE: the OpenPGP stack itself needs no entries here: programs.gnupg.agent
+    # (security.nix) installs gnupg and runs gpg-agent, GNOME supplies
     # pinentry-gnome3, and pcscd (security.nix) covers smartcard/YubiKey
     # OpenPGP. gpa was tried as a GUI front-end and removed: it crashes at
     # startup on this system.
+    gpgfrontend              # Graphical front-end to GnuPG (AppImage wrap, built above)
+    # GpgFrontend looks along PATH for a graphical pinentry by name and warns
+    # at every start when it finds none. gpg-agent is given its pinentry by
+    # store path (/etc/gnupg/gpg-agent.conf), which puts nothing on PATH, so
+    # the same package is installed here to be found. Nothing changes for the
+    # agent itself.
+    config.programs.gnupg.agent.pinentryPackage  # pinentry-gnome3 under GNOME
 
     # --- Office & research ---
     libreoffice-fresh        # Office suite (UI language packs en-GB and en-US are compiled in)
@@ -347,7 +371,6 @@ in
     # Thunderbird is in email.nix.
     signal-desktop           # Signal messenger
     telegram-desktop         # Telegram messenger
-    holos                    # holos.social desktop client (AppImage wrap, built above)
 
     # --- System & disk utilities ---
     libnotify                # Desktop notifications from the CLI (notify-send)

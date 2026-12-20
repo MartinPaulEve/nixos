@@ -24,8 +24,11 @@
     # usual firmware package lacks; see modules/hardware/mt7927-bluetooth.nix.
     ../../modules/hardware/mt7927-bluetooth.nix
     # The older home partition on the first NVMe drive, mounted at boot, with
-    # ~/Documents, ~/Music and ~/Pictures linked onto it.
+    # ~/Documents, ~/Music, ~/Pictures and ~/Dropbox linked onto it.
     ./central-home.nix
+    # The Dropbox client, synchronising the copy of the Dropbox folder that
+    # is already on that partition.
+    ./dropbox.nix
     # The 16TB hard drive, mounted at boot at /srv/storage.
     ./storage.nix
     # Jellyfin, serving the media library on that drive to the home network

@@ -88,17 +88,27 @@ let
     animal = [ "jellyfin" ]; # hosts/animal/jellyfin.nix
   };
 
-  # User services one machine has for its own disks, and the files behind
-  # them.
+  # User services one machine has for its own disks, each with the target
+  # that starts it, and the files behind them.
   hostUserServices = {
-    animal = [ "central-home-links" ]; # hosts/animal/central-home.nix
+    animal = {
+      central-home-links = "default.target"; # hosts/animal/central-home.nix
+      dropbox = "graphical-session.target"; # hosts/animal/dropbox.nix
+    };
   };
-  hostHomeFiles = name: lib.concatMap
-    (u: [
-      "/home/martin/.config/systemd/user/default.target.wants/${u}.service"
-      "/home/martin/.config/systemd/user/${u}.service"
+  hostHomeFiles = name: lib.concatLists (lib.mapAttrsToList
+    (unit: target: [
+      "/home/martin/.config/systemd/user/${target}.wants/${unit}.service"
+      "/home/martin/.config/systemd/user/${unit}.service"
     ])
-    (hostUserServices.${name} or [ ]);
+    (hostUserServices.${name} or { }))
+  ++ (hostOwnHomeFiles.${name} or [ ]);
+  # Other files in one machine's home directory only.
+  hostOwnHomeFiles = {
+    # Keeps the Dropbox client's own login entry switched off
+    # (hosts/animal/dropbox.nix).
+    animal = [ "/home/martin/.config/autostart/dropbox.desktop" ];
+  };
 
   # The Unison profile (home/martin/unison.nix), as the text that lands in
   # ~/.unison/default.prf, split into the folders it synchronises (in the
@@ -215,6 +225,38 @@ let
         (lib.filterAttrs (_: service: service.rules.auth ? immurok)
           cfg.security.pam.services)
         == [ "polkit-1" "sudo" ];
+    };
+
+  # GpgFrontend, the graphical front-end to GnuPG (modules/nixos/packages.nix):
+  # on every machine, whichever processor it has.
+  gpgfrontendChecks = cfg:
+    let pinentry = cfg.programs.gnupg.agent.pinentryPackage; in
+    {
+      gpgfrontend-installed = builtins.elem "gpgfrontend" (systemPkgs cfg);
+      # It looks along PATH for a graphical pinentry and warns at every start
+      # when there is none, so the one gpg-agent asks through is there to be
+      # found.
+      gpgfrontend-finds-the-agents-pinentry = pinentry != null
+        && builtins.elem (lib.getName pinentry) (systemPkgs cfg);
+    };
+
+  # PHP (modules/nixos/packages.nix) is the 8.6 series, from 8.6.1 on, on
+  # every machine, and Composer runs on that same interpreter rather than on
+  # whichever PHP its own package set would bring along.
+  phpChecks = cfg:
+    let
+      named = n: lib.findFirst (p: lib.getName p == n) null cfg.environment.systemPackages;
+      php = named "php-with-extensions";
+      composer = named "composer";
+    in
+    {
+      php-is-8-6 = php != null
+        && lib.versions.majorMinor php.version == "8.6"
+        && lib.versionAtLeast php.version "8.6.1";
+      composer-runs-on-the-same-php = php != null && composer != null
+        && builtins.any
+          (input: lib.getName input == "php-with-extensions" && input.version == php.version)
+          (composer.buildInputs ++ composer.nativeBuildInputs);
     };
 
   # ~/Documents is not a real folder everywhere: on the guest it is a link to
@@ -367,7 +409,7 @@ let
         == sorted (vmOnlyUserServices ++ excludedMountServices metal);
       user-services-metal-only = only (userServices metal) (userServices vm)
         == sorted (lib.optional (hasNvidia metal) "transcribe"
-          ++ (hostUserServices.${name} or [ ]));
+          ++ builtins.attrNames (hostUserServices.${name} or { }));
       # A machine with the card to do it transcribes for itself, and only
       # for itself: no client of anything, and no network listener.
       transcribe-standalone-on-nvidia = !(hasNvidia metal)
@@ -490,12 +532,36 @@ let
         && builtins.elem "nofail" fs.options
         && !(builtins.any (lib.hasInfix "/home/martin/mounts/central_home")
           metal.systemd.tmpfiles.rules);
-      # ~/Documents, ~/Music and ~/Pictures are linked onto it, and only when
-      # it is actually mounted.
+      # ~/Documents, ~/Music, ~/Pictures and ~/Dropbox are linked onto it,
+      # and only when it is actually mounted.
       central-home-folders-linked =
         let unit = (hm metal).systemd.user.services.central-home-links; in
         unit.Unit.ConditionPathIsMountPoint == "/home/martin/mounts/central_home"
         && unit.Install.WantedBy == [ "default.target" ];
+      # The Dropbox client (hosts/animal/dropbox.nix) comes up with the
+      # desktop, which is where its tray icon lives.
+      dropbox-starts-with-the-desktop =
+        let unit = (hm metal).systemd.user.services.dropbox or null; in
+        unit != null
+        && unit.Install.WantedBy == [ "graphical-session.target" ];
+      # Its folder is the copy on the central home volume, so it runs only
+      # with that volume mounted and once ~/Dropbox has been linked onto it
+      # (tests/animal_dropbox_vm.nix tries what happens otherwise).
+      dropbox-waits-for-its-folder =
+        let unit = (hm metal).systemd.user.services.dropbox or null; in
+        unit != null
+        && unit.Unit.ConditionPathIsMountPoint == "/home/martin/mounts/central_home"
+        && builtins.elem "central-home-links.service" (lib.toList unit.Unit.After);
+      # Nothing else starts it: no launcher and no command, which would get
+      # round that.
+      dropbox-only-as-a-service =
+        !(builtins.elem "dropbox" (systemPkgs metal ++ userPkgs metal ++ homePkgs metal));
+      # Nor the desktop: the client writes itself a login entry, which would
+      # start it with none of those conditions, so the entry is held off.
+      dropbox-not-started-by-the-desktop =
+        let entry = homeFileText metal ".config/autostart/dropbox.desktop"; in
+        entry != null
+        && builtins.elem "Hidden=true" (lib.splitString "\n" entry);
       # The 16TB drive (NTFS, shared with Windows) is mounted at boot, outside
       # /home/martin so that a service's own account can reach it, as martin's
       # to write to, and without holding the boot up when the drive is missing
@@ -542,7 +608,9 @@ in
 vmChecks
 // lib.concatMapAttrs
   (name: cfg: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
-    (immurokChecks cfg // unisonChecks cfg // espansoChecks cfg // kernelChecks name))
+    (immurokChecks cfg // gpgfrontendChecks cfg // phpChecks cfg // unisonChecks cfg
+      // espansoChecks cfg
+      // kernelChecks name))
   everyHost
 // lib.concatMapAttrs
   (name: host: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")

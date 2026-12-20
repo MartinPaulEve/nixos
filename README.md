@@ -12,14 +12,15 @@ across by hand.
 ## Layout
 
 ```
-flake.nix                  Flake inputs (nixpkgs, home-manager, herdr, worksummary, claude-code); one output per hosts/ directory
+flake.nix                  Flake inputs (nixpkgs, nixpkgs-php, home-manager, herdr, worksummary, claude-code); one output per hosts/ directory
 hosts/                     One directory per machine; the directory name is the hostname
   nixos/                   The aarch64 Parallels guest
     default.nix            Hardware scan + virtio early KMS
     hardware-configuration.nix
   animal/                  Bare metal: AMD CPU + RTX 50-series card, dual boot via GRUB (see AMD64.md)
     default.nix            Hardware profiles, the USB hub quirk, PCIe power saving off, no waldorf mount
-    central-home.nix       The older home partition at ~/mounts/central_home; ~/Documents, ~/Music, ~/Pictures linked onto it
+    central-home.nix       The older home partition at ~/mounts/central_home; ~/Documents, ~/Music, ~/Pictures, ~/Dropbox linked onto it
+    dropbox.nix            The Dropbox client, as a user service, synchronising the copy of the folder on that partition
     storage.nix            The 16TB hard drive (NTFS, shared with Windows) at /srv/storage, linked as ~/mounts/storage
     jellyfin.nix           Jellyfin media server for the home network and the tailnet, serving /srv/storage/Library
     hardware-configuration.nix
@@ -94,15 +95,17 @@ home/                      Home Manager wiring, attached as a NixOS module
     whipper/               Whipper config source
 tests/
   animal_bluetooth.nix     Checks animal's kernel and firmware can start its onboard Bluetooth adapter (builds; run by hand)
+  animal_dropbox_vm.nix    Boots a VM to check the Dropbox client starts only with ~/Dropbox linked onto the mounted volume (run by hand)
   animal_jellyfin_vm.nix   Boots VMs to check Jellyfin answers the home network and nobody outside it (run by hand)
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
+  update_test.sh           Tests for which inputs scripts/update.sh updates
 scripts/                   Environment-management commands (on PATH; see scripts/README.md)
   install.sh               Set a machine up from a base NixOS install: asks for hostname + hardware, writes hosts/<name>
   build_aarch64_mac.sh     Rebuild + switch the Mac/Parallels guest
   build_amd64_metal.sh     Rebuild + switch a bare-metal machine (output chosen by hostname)
-  update.sh                Update nixpkgs + home-manager, rebuild this machine, show what changed
+  update.sh                Update nixpkgs, nixpkgs-php + home-manager, rebuild this machine, show what changed
   check_hosts.sh           Check the two hosts still evaluate to the same packages and home
   build_x86_vm_spice.sh    Build the x86_64 SPICE test VM
   vm_start.sh              Start the test VM (headless, SPICE on localhost:5930)
@@ -115,22 +118,24 @@ scripts/                   Environment-management commands (on PATH; see scripts
 Security fixes reach a NixOS system one way only: the `nixpkgs` input moves to
 a newer commit of the stable branch (`nixos-26.05`, where upstream backports
 patches) and the system is rebuilt. Nothing updates in the background. Run
-`update.sh` about once a week and after any serious CVE; it updates `nixpkgs`
-and `home-manager`, commits the lock, rebuilds, and prints the closure diff
+`update.sh` about once a week and after any serious CVE; it updates `nixpkgs`,
+`nixpkgs-php` (the newer branch PHP alone is taken from, see below) and
+`home-manager`, commits the lock, rebuilds, and prints the closure diff
 and whether a reboot is needed for a new kernel. `update.sh --all` also pulls
 the latest `claude-code`, `herdr` and `worksummary`.
 
 Each stable release is supported for about a month after the next one ships
 (releases land in May and November). Moving to a new release means changing
 the `nixpkgs` and `home-manager` branch names in `flake.nix`, then
-`update.sh --rebuild`; try it in the x86 test VM first.
+`update.sh --rebuild`; try it in the x86 test VM first. From 26.11 on, the
+`nixpkgs-php` input can go at the same time: `flake.nix` says how.
 
 Housekeeping is automatic (`modules/nixos/nix.nix`): a weekly timer deletes
 generations older than 14 days and collects garbage, another hard-links
 duplicate store files, and the boot menu lists the last 10 generations.
 
 Outside the flake: `~/.local/share/mpe-transcribe` is a plain clone
-(`git pull`); `sequoia-cli` and `holos` are hash-pinned in `packages.nix` and
+(`git pull`); `sequoia-cli` and `gpgfrontend` are hash-pinned in `packages.nix` and
 need manual version bumps; Firefox extensions and `uv`-managed Pythons update
 themselves.
 
@@ -146,14 +151,14 @@ function:
 | Terminal / shell | eza, btop, zellij, fastfetch, byobu, tmux |
 | File sync & dotfiles | rsync, unison, stow |
 | Editors & IDEs | JetBrains PyCharm / PhpStorm / WebStorm, Sublime Text, Obsidian, inlyne |
-| Development tooling | jdk, uv, bundler, php (8.5, pinned via `php85`), composer, subversion, jekyll, imagemagick, exiftool, commonmeta, sequoia-cli, commitizen, github-cli, awscli2, claude-code (flake, always-latest), codex |
+| Development tooling | jdk, uv, bundler, php (8.6, pinned via `php86`), composer, subversion, jekyll, imagemagick, exiftool, commonmeta, sequoia-cli, commitizen, github-cli, awscli2, claude-code (flake, always-latest), codex |
 | Build toolchain & C libraries | gcc, gnumake, binutils, cmake, ninja, meson, autoconf, automake, libtool, m4, patch, pkg-config, libmysqlclient, mariadb (+ connector headers), postgresql |
 | Web browsers & automation | chromium, tor-browser, puppeteer-cli, chromedriver |
 | Networking & VPN | tailscale, tailscale-systray, openvpn3, tcpdump |
-| Security & authentication | 1Password (GUI + CLI), Bitwarden (GUI + CLI), YubiKey tooling (yubikey-manager, pam_u2f, libfido2, Yubico Authenticator, age + age-plugin-yubikey; see docs/yubikey.md and docs/yubikey-usage.md) |
+| Security & authentication | 1Password (GUI + CLI), Bitwarden (GUI + CLI), GpgFrontend, YubiKey tooling (yubikey-manager, pam_u2f, libfido2, Yubico Authenticator, age + age-plugin-yubikey; see docs/yubikey.md and docs/yubikey-usage.md) |
 | Office & research | libreoffice-fresh, zotero, pdftk |
 | Graphics & media | audacity, gimp-with-plugins, rhythmbox, vlc, ymuse, yt-dlp |
-| Communication | signal-desktop, telegram-desktop, holos |
+| Communication | signal-desktop, telegram-desktop |
 | System & disk utilities | libnotify, xclip, file-roller, gparted, safeeyes, remmina |
 | Miscellaneous | herdr, worksummary |
 
@@ -214,6 +219,12 @@ says where it comes from and when it can be deleted. After a kernel or
 firmware update, `tests/animal_bluetooth.nix` (its header says how) checks
 that the two still fit each other.
 
+PHP and Composer are the one thing not built from the system's own nixpkgs
+branch. PHP 8.6 came out after `nixos-26.05` was cut and is not backported to
+it, so `php86` and its Composer come from `nixos-26.11` through a second
+input, `nixpkgs-php`; nothing else uses it. `tests/update_test.sh` checks
+that the weekly update still covers it.
+
 Sublime Text is pulled from a dedicated `pkgs` instance that permits the
 insecure OpenSSL 1.1 it depends on, scoped so the exception never applies to
 the rest of the system. (Bitwarden's desktop app lived there too while it
@@ -231,12 +242,27 @@ plugin — so Last.fm support is always available under Preferences → Plugins.
 The Last.fm account login itself is interactive (the plugin's preferences
 pane) and its session key is per-user state outside this repo.
 
-No OpenPGP packages appear in the list because the stack is assembled
+The OpenPGP stack itself is not in the list because it is assembled
 elsewhere: `programs.gnupg.agent` in `modules/nixos/security.nix` installs
 GnuPG itself and runs `gpg-agent`, which doubles as the SSH agent; GNOME's
 desktop module supplies `pinentry-gnome3` for passphrase prompts; and `pcscd`
 (also `security.nix`) provides the smartcard access used for OpenPGP keys on a
-YubiKey. (`gpa` was tried as a graphical front-end and removed again — it
+YubiKey.
+
+The graphical front-end to all of that is
+[GpgFrontend](https://gpgfrontend.bktus.com) ("Gpg Frontend" in the app
+menu). It is not in nixpkgs, so `packages.nix` wraps upstream's AppImage, one
+per architecture, each pinned by hash after its OpenPGP signature was checked
+against the maintainer's key; the comment there has the commands to repeat on
+a version bump. The image carries its own Qt but no GnuPG: it works on the
+system's `gpg`, agent and `~/.gnupg`, so it shows the same keys, and the same
+YubiKey, as the terminal does. Two things follow from how it is built.
+It looks along `PATH` for a graphical pinentry and warns at every start when
+it finds none, so the agent's pinentry package is installed system-wide as
+well, purely to be found. And the image leaves out Qt's Wayland shell
+plugins, so under GNOME it runs through XWayland; Qt falls back to that by
+itself, with a few `qt.qpa.wayland` lines on stderr when started from a
+terminal. (`gpa` was tried as a front-end first and removed again: it
 crashes at startup on this system.)
 
 Sublime Text plugins are pinned declaratively in `home/martin/sublime.nix`
@@ -279,15 +305,6 @@ nixpkgs. It is distributed only on npm, but the published tarball is a single
 self-contained `bun build` bundle, so `packages.nix` just fetches it by hash and
 wraps it with node — no npm install step. On a version bump, update the version
 and hash (`nix store prefetch-file <tarball-url>`).
-
-`holos` (the desktop client for holos.social) is also not in nixpkgs — the
-nixpkgs attribute of that name is the unrelated holos.run platform CLI.
-Upstream ships prebuilt binaries only, with separate builds per architecture,
-so `packages.nix` fetches the matching official AppImage (x64 on the
-bare-metal amd64 host, arm64 on the aarch64 VM) and wraps it with
-`appimageTools.wrapType2`, copying the desktop entry and icon out of the image
-so GNOME can launch it. On a version bump, update the version and both hashes
-(`nix store prefetch-file <url>`).
 
 `programs.nix-ld.enable` is set in `packages.nix` so prebuilt, non-Nix ELF
 binaries can find a dynamic loader at the FHS `/lib64/ld-linux` path NixOS
@@ -554,8 +571,9 @@ no unit, no mountpoint, and `sshmount` does not know it. `animal` excludes
 at the same time. `animal` also has one local mount there: the older ext4
 home partition on its first NVMe drive is an ordinary boot-time mount at
 `~/mounts/central_home`, declared in `hosts/animal/central-home.nix`, which
-also links `~/Documents`, `~/Music` and `~/Pictures` onto the folders of the
-same name under `martin/` there (`journalctl --user -u central-home-links`).
+also links `~/Documents`, `~/Music`, `~/Pictures` and `~/Dropbox` onto the
+folders of the same name under `martin/` there
+(`journalctl --user -u central-home-links`).
 Its 16TB hard drive, an NTFS volume it shares with Windows, is a boot-time
 mount too, but at `/srv/storage` (`hosts/animal/storage.nix`), with
 `~/mounts/storage` only a link to it: nothing under `/home/martin` can be
@@ -579,6 +597,58 @@ volume unmountable when it hibernates, which its Fast Startup does on every
 shutdown unless turned off. Jellyfin's own settings (accounts, libraries,
 transcoding on the graphics card) are made in its web interface and kept in
 `/var/lib/jellyfin`, not in this repository.
+
+## Dropbox on animal
+
+`animal` runs the official Dropbox client (`hosts/animal/dropbox.nix`) as a
+user service, `dropbox`, which comes up with the desktop and puts its icon
+in the tray. Its folder is not a new one: `~/Dropbox` is a link onto
+`~/mounts/central_home/martin/Dropbox`, the copy the Ubuntu install on the
+same machine already keeps, so there is one copy on disk and nothing to
+fetch again.
+
+The service is meant to be the only way the client is started — there is
+no launcher and no `dropbox` command — because it checks the folder first. It does not
+start unless the volume is mounted and `~/Dropbox` is that link; started
+without them, the client would find its folder gone, or begin fetching all
+of it into the home directory. When it holds back it says why
+(`journalctl --user -u dropbox`), and `systemctl --user start dropbox`
+tries again. `tests/animal_dropbox_vm.nix` (its header says how) tries each
+case on a running system, with a stand-in for the client.
+
+Two things are not in this repository:
+
+- **The client itself.** nixpkgs' `dropbox` is a wrapper: on its first run
+  it downloads the client from Dropbox into `~/.dropbox-dist`, where the
+  client then keeps itself up to date.
+- **The account.** On that first run the client opens a browser to sign in;
+  nothing is synchronised until that is done. Leave the folder where it
+  proposes, `~/Dropbox`; it should then go through the files already there
+  instead of downloading them. If it refuses a folder that already exists,
+  give it `~/mounts/central_home/martin` as the place to put its `Dropbox`
+  folder, which is the same one. None of this can be tried by the tests: it
+  needs the account.
+- **Two of the client's preferences.** Turn off "Start Dropbox on system
+  startup": that is the client starting itself at login, without the
+  service's checks. (Its login entry, `~/.config/autostart/dropbox.desktop`,
+  is also held off by `dropbox.nix`, but the preference is the sure way.)
+  And selective sync is each client's own: if Ubuntu's leaves folders out,
+  leave the same ones out here, or this client fetches them into the shared
+  folder and Ubuntu's finds folders it was told not to have.
+
+Ubuntu's client and this one share the folder but each keeps its own record
+of what it has synchronised, and neither knows what the other did. Usually
+that is harmless: whichever starts finds the files already as Dropbox has
+them. It shows when something changed elsewhere in between. A file deleted
+on another device after one client fetched it is, to the other client, a
+file that has newly appeared, and is sent back up; a file changed on
+another device likewise can come out as a "conflicted copy" beside the
+newer one. Nothing is lost that way, but things return. The first sign-in
+here is the same case at its largest, the copy on the volume being as old
+as Ubuntu's last run: start Ubuntu and let its client finish before signing
+in here, so that the folder is current when this client first reads it.
+(The rebuild that brings the client in also starts it, sign-in window and
+all; that window can wait.)
 
 The `bw://` remotes are Bitwarden secure-note references: `sshmount`
 resolves every one in a single `bw unlock` (one master-password prompt per
