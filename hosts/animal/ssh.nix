@@ -17,14 +17,27 @@
   # without ever appearing here.
   services.openssh.authorizedKeysInHomedir = false;
 
-  # The keys the machine proves its own identity with. The first two are the
-  # ones it was installed with; the third is post-quantum, made by
-  # sshd-keygen.service the first time sshd starts with this list. A machine
-  # that already knows animal by an older key is handed the new one the next
-  # time it logs in, and records it (ssh's UpdateHostKeys).
+  # No other kind of key is accepted, on the list or not...
+  services.openssh.settings.PubkeyAcceptedAlgorithms = "ssh-mldsa44-ed25519";
+
+  # ...and the session's own keys are agreed only by an exchange with a
+  # post-quantum half. The stock list prefers these already but falls back
+  # to older ones; this is that list without the fallbacks. The exchange is
+  # the part that matters against traffic recorded now and decrypted later.
+  services.openssh.settings.KexAlgorithms = [
+    "mlkem768x25519-sha256"
+    "sntrup761x25519-sha512"
+    "sntrup761x25519-sha512@openssh.com"
+  ];
+
+  # The key the machine proves its own identity with: post-quantum as well,
+  # and the only one it offers. sshd-keygen.service made it the first time
+  # sshd started with it listed. The RSA and Ed25519 keys animal was
+  # installed with are still in /etc/ssh, unused; a machine that knows
+  # animal only by one of those refuses to connect until its record is
+  # replaced (ssh-keygen -R animal, then check the new fingerprint against
+  # ssh-keygen -lf /etc/ssh/ssh_host_mldsa44_ed25519_key.pub here).
   services.openssh.hostKeys = [
-    { type = "rsa"; bits = 4096; path = "/etc/ssh/ssh_host_rsa_key"; }
-    { type = "ed25519"; path = "/etc/ssh/ssh_host_ed25519_key"; }
     { type = "mldsa44-ed25519"; path = "/etc/ssh/ssh_host_mldsa44_ed25519_key"; }
   ];
 }

@@ -604,10 +604,24 @@ let
       # to ~/.ssh/authorized_keys opens nothing.
       ssh-login-keys-from-this-repository-only =
         !metal.services.openssh.authorizedKeysInHomedir;
-      # The machine proves who it is with a post-quantum key as well.
-      ssh-post-quantum-host-key = builtins.any
-        (key: key.type == "mldsa44-ed25519")
-        metal.services.openssh.hostKeys;
+      # Nor would any other kind be accepted if it were on the list.
+      ssh-accepts-post-quantum-keys-only =
+        (metal.services.openssh.settings.PubkeyAcceptedAlgorithms or null)
+        == "ssh-mldsa44-ed25519";
+      # The machine proves who it is with a post-quantum key as well, and
+      # with no other.
+      ssh-host-keys-are-post-quantum =
+        let keys = metal.services.openssh.hostKeys; in
+        keys != [ ]
+        && builtins.all (key: key.type == "mldsa44-ed25519") keys;
+      # And the session's own keys are agreed by an exchange with a
+      # post-quantum half, with no older exchange to fall back on.
+      ssh-key-exchange-is-post-quantum =
+        let exchanges = metal.services.openssh.settings.KexAlgorithms; in
+        exchanges != [ ]
+        && builtins.all
+          (e: lib.hasPrefix "mlkem768" e || lib.hasPrefix "sntrup761" e)
+          exchanges;
       # PCIe link power saving stays off, as on this machine's Ubuntu install
       # (hosts/animal/default.nix has the story).
       pcie-links-stay-awake =

@@ -23,7 +23,7 @@ hosts/                     One directory per machine; the directory name is the 
     dropbox.nix            The Dropbox client, as a user service, synchronising the copy of the folder on that partition
     storage.nix            The 16TB hard drive (NTFS, shared with Windows) at /srv/storage, linked as ~/mounts/storage
     jellyfin.nix           Jellyfin media server for the home network and the tailnet, serving /srv/storage/Library
-    ssh.nix                SSH logins: the laptop's post-quantum key and nothing from ~/.ssh/authorized_keys; a post-quantum host key
+    ssh.nix                SSH logins with post-quantum keys only: the laptop's key, the key exchange and the host key
     hardware-configuration.nix
     monitors.xml           Three-monitor layout for the login screen (installed as /etc/xdg/monitors.xml)
   nixos-amd64/             Bare metal: AMD CPU + NVIDIA card (see AMD64.md); copy it to add a machine
@@ -606,21 +606,29 @@ Every machine runs sshd with passwords off (`modules/nixos/security.nix`),
 so a key on the list in `modules/nixos/users.nix` is the only way in.
 `animal` has a list of its own (`hosts/animal/ssh.nix`), holding one key:
 the laptop's post-quantum one, an ML-DSA-44 + Ed25519 hybrid
-(`ssh-mldsa44-ed25519`, which needs OpenSSH 10.6 at both ends). To let
-another machine in, make it a key of that kind
-(`ssh-keygen -t mldsa44-ed25519`), add the public half to the list and
-rebuild.
+(`ssh-mldsa44-ed25519`, which needs OpenSSH 10.6 at both ends). That is
+also the only kind of key `animal` accepts: an Ed25519 or RSA key is turned
+away even if it is on the list. To let another machine in, make it a key of
+that kind (`ssh-keygen -t mldsa44-ed25519`), add the public half to the
+list and rebuild.
 
 The list in the repository is the whole of it. Elsewhere sshd also reads
 `~/.ssh/authorized_keys`; on `animal` it does not, so a key added there by
 hand does nothing.
 
-`animal` also has a post-quantum host key,
-`/etc/ssh/ssh_host_mldsa44_ed25519_key`, made the first time sshd starts
-with it configured. A machine that already knew `animal` by an older key is
-handed the new one the next time it logs in and records it by itself.
+The rest of the connection is held to the same standard. The session's keys
+are agreed only by an exchange with a post-quantum half (ML-KEM or NTRU
+Prime, each paired with X25519), with no older exchange to fall back on, so
+a client too old for those cannot connect at all. And `animal` proves who it
+is with a post-quantum host key, `/etc/ssh/ssh_host_mldsa44_ed25519_key`,
+and no other. A machine that knows `animal` only by the RSA or Ed25519 key
+it was installed with refuses to connect ("host key has changed"): remove
+its record with `ssh-keygen -R animal`, connect, and compare the
+fingerprint it shows with the output of
+`ssh-keygen -lf /etc/ssh/ssh_host_mldsa44_ed25519_key.pub` on `animal`.
+
 `tests/animal_ssh_vm.nix` (its header says how) boots two small machines
-and tries all of this.
+and tries each of these: which keys get in, and what is turned away.
 
 ## Dropbox on animal
 

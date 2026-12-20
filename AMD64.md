@@ -101,9 +101,9 @@ booted on AMD hardware yet.
   of the 16TB NTFS hard drive at `/srv/storage`, `nofail`), `jellyfin.nix`
   (a Jellyfin media server over the library on that drive, open to the home
   network and the tailnet only; `tests/animal_jellyfin_vm.nix` tries it),
-  `ssh.nix` (its own list of keys that may log in over SSH, post-quantum
-  ones only, and a post-quantum host key; `tests/animal_ssh_vm.nix` tries
-  it), and two kernel parameters against
+  `ssh.nix` (SSH with post-quantum keys only: its own list of keys that may
+  log in, the key exchange, and the host key; `tests/animal_ssh_vm.nix`
+  tries it), and two kernel parameters against
   the system drive dropping off the bus, which it has done three times:
   `pcie_aspm.policy=performance` (no PCIe link power saving, carried over
   from that Ubuntu install) and `nvme_core.default_ps_max_latency_us=0` (no
