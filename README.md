@@ -40,6 +40,7 @@ modules/
   nixos/                   System-level modules, aggregated by default.nix
     audio.nix              PipeWire
     boot.nix               Bootloader (systemd-boot unless the host imports grub.nix), kernel, Plymouth splash
+    cifs-shares/           CIFS shares as fstab entries, never mounted automatically; addresses + mountpoints come from a private file on the machine
     desktop.nix            X11, GNOME, GNOME Tweaks, Firefox, ghostty as the xdg default terminal
     email.nix              Thunderbird
     espanso.nix            espanso text expander: Wayland build, user service, uinput access
@@ -99,6 +100,8 @@ tests/
   animal_dropbox_vm.nix    Boots a VM to check the Dropbox client starts only with ~/Dropbox linked onto the mounted volume (run by hand)
   animal_jellyfin_vm.nix   Boots VMs to check Jellyfin answers the home network and nobody outside it (run by hand)
   animal_ssh_vm.nix        Boots VMs to check which SSH keys get in to animal (run by hand)
+  build_test.sh            Tests for what the rebuild scripts launch
+  cifs_shares.nix          Checks for the CIFS shares, against stand-in private files in fixtures/ (part of hosts.nix)
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
@@ -382,7 +385,7 @@ after booting), the firmware is starting the other bootloader. `bootctl
 status` lists the firmware's boot entries in order, and `grep -c BOOT_IMAGE
 /proc/cmdline` prints 1 when GRUB started the running system. Either import
 `grub.nix` in the host (or remove it) to match, or switch the firmware over
-once with `sudo nixos-rebuild switch --install-bootloader --flake
+once with `sudo nixos-rebuild switch --install-bootloader --impure --flake
 ~/nixos#$(hostname)`, which installs the configured bootloader and puts it
 first in the boot order.
 
@@ -744,6 +747,56 @@ list in `home/martin/mounts.nix` — keep the two in sync when adding a mount
 NAS hostnames resolve over Tailscale MagicDNS, so the tailnet must be up for
 those mounts to connect.
 
+## CIFS shares
+
+Four CIFS shares are ordinary `/etc/fstab` entries on every machine
+(`modules/nixos/cifs-shares`). None mounts on its own (`noauto`), so nothing
+waits for a server at boot or login; `user` lets martin mount and unmount one
+without sudo:
+
+```sh
+mount ~/mounts/shares/lg1
+umount ~/mounts/shares/lg1
+```
+
+Where the shares live, and where they are mounted, is not in this repository.
+The module holds only a template: a slot for each share (`sh`, `lg1`, `lg2`,
+`ia`) with the credentials file it logs in with and the protocol version it
+speaks. The address and the mountpoint of each slot come from a file on the
+machine itself, `~/.config/nixos/mounts.env`, which is never committed:
+
+```sh
+LG1_SHARE=192.0.2.11/share-two             # host/share, without the leading //
+LG1_MOUNTPOINT=/home/martin/mounts/shares/lg1
+```
+
+`modules/nixos/cifs-shares/mounts.env.example` is the file to copy on a new
+machine (`chmod 600` the copy). The two halves are merged when the system is
+built, with these consequences:
+
+- A flake build may not ordinarily read a file outside the flake, so the
+  rebuild has to be run with `--impure`. The build scripts below pass it. A
+  build without it cannot see the file and behaves as if it were missing.
+- A machine with no file still builds: it has no shares, and the build prints
+  a warning saying so. A file that leaves a slot's two lines out gives a
+  machine without that share (and a warning naming it), which is how one
+  machine does without a share the others have.
+- The addresses are kept out of the repository, not hidden from the machine:
+  they are in the `/etc/fstab` of the built system, in the Nix store, readable
+  by its users as any fstab is.
+
+The mountpoint directories, and any directory between them and the home
+directory, are created at boot, owned by martin (systemd-tmpfiles, like the
+sshfs mountpoints). The credentials files (`~/mounts/.smbcred*`, `username=`
+and `password=` lines, mode 600) are likewise kept on the machine only.
+
+These are fstab entries where the sshfs mounts above are deliberately not,
+because the reason does not carry over: a share logs in with a credentials
+file rather than a key held by the desktop session's SSH agent, so it does not
+matter that the mount helper runs outside that session. `mount.cifs` is
+installed setuid for the purpose, since `mount` gives up root before running a
+filesystem's helper for an ordinary user.
+
 ## Rebuilding
 
 Three hardware environments build from this flake, each with a script in
@@ -752,7 +805,7 @@ Three hardware environments build from this flake, each with a script in
 The aarch64 Parallels guest on the Mac:
 
 ```sh
-build_aarch64_mac.sh        # sudo nixos-rebuild switch --flake ~/nixos#nixos
+build_aarch64_mac.sh        # sudo nixos-rebuild switch --impure --flake ~/nixos#nixos
 ```
 
 A new machine is set up once with `install.sh`, run on a base NixOS install:
@@ -764,11 +817,13 @@ A bare-metal machine after that; the flake
 output is the machine's hostname, which is its directory name under `hosts/`:
 
 ```sh
-build_amd64_metal.sh        # sudo nixos-rebuild switch --flake ~/nixos#$(hostname)
+build_amd64_metal.sh        # sudo nixos-rebuild switch --impure --flake ~/nixos#$(hostname)
 ```
 
 Each script refuses to run on the wrong architecture, and `update.sh` picks
-the right one for the machine it is run on. Update inputs with
+the right one for the machine it is run on. `--impure` is there so that the
+build can read the machine's private mounts file (see "CIFS shares" above);
+nothing else in the configuration depends on it. Update inputs with
 `nix flake update` (commit the resulting `flake.lock`).
 
 All the machines are meant to stay the same system. After changing anything
