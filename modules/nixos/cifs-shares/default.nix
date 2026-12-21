@@ -44,14 +44,17 @@ let
 
   home = "/home/martin";
 
-  # The credentials files are martin's own, kept beside the mountpoints and
-  # likewise never in this repository: `username=` and `password=` lines,
-  # mode 600.
+  # Each share logs in with a credentials file of its own, named after its
+  # slot (~/mounts/.lg1cred for lg1). The files are martin's own, kept in
+  # ~/mounts and likewise never in this repository: `username=` and
+  # `password=` lines, mode 600. They are read when a share is mounted, not
+  # when the system is built, so changing one needs no rebuild.
+  credentialsFor = slot: "${home}/mounts/.${slot}cred";
   slots = {
-    sh = { credentials = "${home}/mounts/.smbcred"; vers = "3.0"; };
-    lg1 = { credentials = "${home}/mounts/.smbcred19"; vers = "3.0"; };
-    lg2 = { credentials = "${home}/mounts/.smbcred"; vers = "3.0"; };
-    ia = { credentials = "${home}/mounts/.smbcred19"; vers = "2.0"; };
+    sh = { credentials = credentialsFor "sh"; vers = "3.0"; };
+    lg1 = { credentials = credentialsFor "lg1"; vers = "3.0"; };
+    lg2 = { credentials = credentialsFor "lg2"; vers = "3.0"; };
+    ia = { credentials = credentialsFor "ia"; vers = "2.0"; };
   };
 
   file = config.cifsShares.envFile;

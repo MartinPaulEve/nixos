@@ -29,7 +29,7 @@ let
 
   mountPoint = "/home/martin/mounts/fixture/sh";
   # What the `sh` slot logs in with.
-  credentials = "/home/martin/mounts/.smbcred";
+  credentials = "/home/martin/mounts/.shcred";
 in
 pkgs.testers.runNixOSTest {
   name = "cifs-shares";

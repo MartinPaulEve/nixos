@@ -22,10 +22,10 @@ let
   # has in this repository.
   mountsDir = "/home/martin/mounts";
   expected = {
-    "${mountsDir}/fixture/sh" = { device = "//192.0.2.10/alpha"; credentials = ".smbcred"; vers = "3.0"; };
-    "${mountsDir}/fixture/lg1" = { device = "//192.0.2.11/beta"; credentials = ".smbcred19"; vers = "3.0"; };
-    "${mountsDir}/fixture/lg2" = { device = "//192.0.2.10/gamma"; credentials = ".smbcred"; vers = "3.0"; };
-    "${mountsDir}/fixture/ia" = { device = "//192.0.2.12/delta"; credentials = ".smbcred19"; vers = "2.0"; };
+    "${mountsDir}/fixture/sh" = { device = "//192.0.2.10/alpha"; credentials = ".shcred"; vers = "3.0"; };
+    "${mountsDir}/fixture/lg1" = { device = "//192.0.2.11/beta"; credentials = ".lg1cred"; vers = "3.0"; };
+    "${mountsDir}/fixture/lg2" = { device = "//192.0.2.10/gamma"; credentials = ".lg2cred"; vers = "3.0"; };
+    "${mountsDir}/fixture/ia" = { device = "//192.0.2.12/delta"; credentials = ".iacred"; vers = "2.0"; };
   };
 
   cifsMounts = cfg: lib.filterAttrs (_: fs: fs.fsType == "cifs") cfg.fileSystems;

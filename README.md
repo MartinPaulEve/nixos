@@ -788,8 +788,11 @@ built, with these consequences:
 
 The mountpoint directories, and any directory between them and the home
 directory, are created at boot, owned by martin (systemd-tmpfiles, like the
-sshfs mountpoints). The credentials files (`~/mounts/.smbcred*`, `username=`
-and `password=` lines, mode 600) are likewise kept on the machine only.
+sshfs mountpoints). Each share logs in with a credentials file of its own,
+named after its slot: `~/mounts/.shcred`, `.lg1cred`, `.lg2cred` and
+`.iacred` (`username=` and `password=` lines, mode 600). Those are likewise
+kept on the machine only, and are read when a share is mounted, so changing
+one needs no rebuild.
 
 These are fstab entries where the sshfs mounts above are deliberately not,
 because the reason does not carry over: a share logs in with a credentials
