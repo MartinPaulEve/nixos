@@ -645,3 +645,5 @@ vmChecks
   (name: host: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
     (metalChecks name host))
   metalHosts
+# Shares mounted from a private file (modules/nixos/cifs-shares).
+// import ./cifs_shares.nix { inherit flake lib; }
