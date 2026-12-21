@@ -498,7 +498,7 @@ next_steps() {
   else
     note "Build and switch when ready (as a user who can sudo):"
     note "  sudo NIX_CONFIG='experimental-features = nix-command flakes' \\"
-    note "    nixos-rebuild switch --install-bootloader --flake $ROOT#$HOST"
+    note "    nixos-rebuild switch --install-bootloader --impure --flake $ROOT#$HOST"
     note "(--install-bootloader, this first time only: it installs $BOOTLOADER"
     note "and makes it the bootloader the firmware starts.)"
     note "then, if the martin account is new:  sudo passwd martin"
@@ -536,7 +536,7 @@ if ! confirm "Build and switch now?"; then next_steps written; exit 0; fi
 # one first. Later rebuilds (build_amd64_metal.sh) do not need it.
 sudo env NIX_CONFIG="$NIX_CONFIG" ROOT="$ROOT" HOST="$HOST" REPO_HOME="$REPO_HOME" \
   bash -euc '
-    nixos-rebuild switch --install-bootloader --flake "$ROOT#$HOST"
+    nixos-rebuild switch --install-bootloader --impure --flake "$ROOT#$HOST"
 
     # A new account has no password, and the login screen refuses those.
     if [ "$(passwd -S martin 2>/dev/null | cut -d" " -f2)" != P ]; then

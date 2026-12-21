@@ -12,4 +12,4 @@ if [ "$(uname -m)" != "aarch64" ]; then
   exit 1
 fi
 
-exec sudo nixos-rebuild switch --flake "$ROOT#nixos"
+exec sudo nixos-rebuild switch --impure --flake "$ROOT#nixos"
