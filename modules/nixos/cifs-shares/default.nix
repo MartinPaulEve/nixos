@@ -78,6 +78,24 @@ let
         (builtins.length parts);
 
   mountPoints = lib.mapAttrsToList (_: mount: mount.mountPoint) resolved.mounts;
+
+  # mount.cifs built against libcap-ng, where nixpkgs builds it against
+  # libcap. The program has a separate implementation of its privilege
+  # handling for each library, and the libcap one cannot do a `user` mount
+  # that names a credentials file: it strips an ordinary user's process of
+  # every capability and then asks for one back in order to read the file.
+  # That request is refused, and the mount stops with
+  #
+  #   Unable to set current process capabilities: Operation not permitted
+  #   error 2 (No such file or directory) opening credential file ...
+  #
+  # (the second line is the first one's exit status printed as if it were an
+  # errno: the file is there). The libcap-ng implementation keeps that one
+  # capability back for exactly this purpose, and is the one other
+  # distributions ship. tests/cifs_shares_vm.nix mounts a share this way.
+  mountHelper = pkgs.cifs-utils.overrideAttrs (old: {
+    buildInputs = old.buildInputs ++ [ pkgs.libcap_ng ];
+  });
 in
 {
   options.cifsShares.envFile = lib.mkOption {
@@ -113,7 +131,7 @@ in
     # carry out a `user` mount. It checks fstab for that option itself.
     security.wrappers."mount.cifs" = lib.mkIf (resolved.mounts != { }) {
       program = "mount.cifs";
-      source = "${lib.getBin pkgs.cifs-utils}/bin/mount.cifs";
+      source = "${lib.getBin mountHelper}/bin/mount.cifs";
       owner = "root";
       group = "root";
       setuid = true;

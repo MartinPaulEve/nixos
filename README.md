@@ -102,6 +102,7 @@ tests/
   animal_ssh_vm.nix        Boots VMs to check which SSH keys get in to animal (run by hand)
   build_test.sh            Tests for what the rebuild scripts launch
   cifs_shares.nix          Checks for the CIFS shares, against stand-in private files in fixtures/ (part of hosts.nix)
+  cifs_shares_vm.nix       Boots VMs to check an ordinary user can mount, use and unmount a share (run by hand)
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
@@ -796,6 +797,15 @@ file rather than a key held by the desktop session's SSH agent, so it does not
 matter that the mount helper runs outside that session. `mount.cifs` is
 installed setuid for the purpose, since `mount` gives up root before running a
 filesystem's helper for an ordinary user.
+
+That `mount.cifs` is built against libcap-ng rather than libcap, which is
+what nixpkgs builds it against. The libcap build cannot do a `user` mount that
+names a credentials file: it drops every capability and then fails to get back
+the one it reads the file with, stopping with `Unable to set current process
+capabilities: Operation not permitted` and a misleading `error 2 (No such file
+or directory) opening credential file`. `tests/cifs_shares_vm.nix` (its header
+says how) boots a machine with the module beside one serving a share, and
+mounts, writes to and unmounts it as an ordinary user.
 
 ## Rebuilding
 
