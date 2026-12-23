@@ -61,6 +61,7 @@ modules/
     users.nix              User accounts, login shell, SSH authorized keys (a host can have its own list)
     virtualisation.nix     Docker
     vm.nix                 QEMU/SPICE test-VM variant (build-vm only; never affects the real system)
+    wispr-flow/            Wispr Flow voice dictation (x86_64 only): upstream's AppImage, its version + hash in pin.json
 home/                      Home Manager wiring, attached as a NixOS module
   default.nix              Enables home-manager and attaches per-user config
   martin/                  Per-user configuration
@@ -88,6 +89,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     transcribe.nix         mpe-transcribe voice transcription: standalone on an NVIDIA machine, client of the Mac on the Parallels guest
     unison.nix             Unison sync profile (the folders synchronised can be set per host)
     whipper.nix            Whipper CD ripper package + config
+    wispr-flow.nix         Wispr Flow's login entry, menu entry and GNOME Shell extension, declared so the app does not write its own
     zotero.nix             Registers the Zotero LibreOffice extension (per-user)
     functions/             Fish functions, linked into ~/.config/fish/functions
     gnome/                 GNOME assets (monitors.xml display layout)
@@ -106,12 +108,15 @@ tests/
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
-  update_test.sh           Tests for which inputs scripts/update.sh updates
+  update_test.sh           Tests for what scripts/update.sh updates, and when it rebuilds
+  update_wispr_flow_test.sh  Tests for scripts/update_wispr_flow.sh against made-up signed feeds
+  wispr_flow.nix           Checks for Wispr Flow: all of it on x86_64, none of it elsewhere (part of hosts.nix)
 scripts/                   Environment-management commands (on PATH; see scripts/README.md)
   install.sh               Set a machine up from a base NixOS install: asks for hostname + hardware, writes hosts/<name>
   build_aarch64_mac.sh     Rebuild + switch the Mac/Parallels guest
   build_amd64_metal.sh     Rebuild + switch a bare-metal machine (output chosen by hostname)
-  update.sh                Update nixpkgs, nixpkgs-php + home-manager, rebuild this machine, show what changed
+  update.sh                Update nixpkgs, nixpkgs-php + home-manager and Wispr Flow, rebuild this machine, show what changed
+  update_wispr_flow.sh     Pin upstream's latest Wispr Flow build (run by update.sh)
   check_hosts.sh           Check the two hosts still evaluate to the same packages and home
   build_x86_vm_spice.sh    Build the x86_64 SPICE test VM
   vm_start.sh              Start the test VM (headless, SPICE on localhost:5930)
@@ -130,6 +135,17 @@ patches) and the system is rebuilt. Nothing updates in the background. Run
 and whether a reboot is needed for a new kernel. `update.sh --all` also pulls
 the latest `claude-code`, `herdr` and `worksummary`.
 
+The same run keeps Wispr Flow current. It is not a flake input: it is
+upstream's AppImage at a version and hash pinned in
+`modules/nixos/wispr-flow/pin.json`, and from `/nix/store` it cannot update
+itself. `update.sh` therefore runs `update_wispr_flow.sh`, which reads the
+update feed the app's own updater reads, checks its signature against
+upstream's release keys, and commits the new version and hash; a moved pin
+triggers the rebuild just as a moved lock does (on the x86_64 machines, the
+only ones with the app). `update.sh wispr-flow` does only that. If the feed
+cannot be fetched or its signature is refused, the script says so and carries
+on with everything else.
+
 Each stable release is supported for about a month after the next one ships
 (releases land in May and November). Moving to a new release means changing
 the `nixpkgs` and `home-manager` branch names in `flake.nix`, then
@@ -142,7 +158,8 @@ duplicate store files, and the boot menu lists the last 10 generations.
 
 Outside the flake: `~/.local/share/mpe-transcribe` is a plain clone
 (`git pull`); `sequoia-cli` and `gpgfrontend` are hash-pinned in `packages.nix` and
-need manual version bumps; Firefox extensions and `uv`-managed Pythons update
+need manual version bumps (Wispr Flow is hash-pinned too, but `update.sh`
+moves its pin); Firefox extensions and `uv`-managed Pythons update
 themselves.
 
 ## Packages
@@ -182,6 +199,7 @@ installs one as a side effect:
 | `modules/nixos/transcribe.nix` | `wl-clipboard` (`wl-copy`/`wl-paste`), `ydotool` + `ydotoold` |
 | `modules/nixos/keyd.nix` | keyd (system-wide key remapping daemon) |
 | `modules/nixos/immurok/` | The immurok fingerprint key's companion app, built from source: `immurok-daemon`, `immurok-cli`, `imk`, the "immurok" settings app, `pam_immurok.so` |
+| `modules/nixos/wispr-flow/` | Wispr Flow voice dictation, from upstream's AppImage (x86_64 machines only) |
 | `modules/nixos/users.nix` | `users.martin.packages`: Thunderbird (duplicate of `email.nix`'s, harmless), Python 3, the dash-to-dock, appindicator and clipboard-indicator GNOME Shell extensions |
 | `modules/nixos/fonts.nix` | Nerd Fonts (CaskaydiaCove, Symbols Only) |
 | `home/martin/shell.nix` | Starship prompt, Atuin shell history |
@@ -270,6 +288,31 @@ plugins, so under GNOME it runs through XWayland; Qt falls back to that by
 itself, with a few `qt.qpa.wayland` lines on stderr when started from a
 terminal. (`gpa` was tried as a front-end first and removed again: it
 crashes at startup on this system.)
+
+[Wispr Flow](https://wisprflow.ai) is voice dictation: hold a key, speak, and
+the text lands in the focused window, transcribed on Wispr's servers. It is
+declared in `modules/nixos/wispr-flow/`, which wraps upstream's AppImage the
+same way. Upstream builds it for x86_64 only, so the bare-metal machines have
+it and the aarch64 Parallels guest does not. It is in the app menu and starts
+at login, in the tray. The app expects to manage itself, and three of the
+files it would write go wrong on NixOS, so `home/martin/wispr-flow.nix`
+declares them instead: its login entry (the app's own points at the unwrapped
+binary in `/nix/store`), a menu entry in the home directory (the app's own is
+a hidden placeholder that would take it out of the menu), and the GNOME Shell
+extension it pastes through (the app's own is a read-only copy it could never
+replace). That file's comments have the detail, including what the app logs
+when it finds its login entry is not its own to rewrite. Two consequences:
+"Launch at login" in the app's settings only holds until the next rebuild, so
+turn it off in `wispr-flow.nix` instead; and new builds arrive through
+`update.sh` (above), not the app's updater, which stays idle.
+
+One-time setup per machine, after the first rebuild with it: open "Wispr
+Flow", sign in, pick the microphone and the shortcut, then log out and in
+again so the desktop loads the extension. The dictation shortcut is a GNOME
+custom shortcut the app registers for itself (Settings → Keyboard); account,
+settings and history live in `~/.config/Wispr Flow`. It runs beside
+mpe-transcribe (below) without either knowing of the other, so give the two
+different shortcuts.
 
 Sublime Text plugins are pinned declaratively in `home/martin/sublime.nix`
 rather than installed at runtime through Package Control: each plugin's release
