@@ -294,7 +294,14 @@ in
       # whose nixpkgs build (45.5, GTK 3, two GNOME releases behind) could no
       # longer grab its shortcuts on GNOME 50 and fell over when an entry was
       # clicked.
-      enabled-extensions = [ "dash-to-dock@micxgx.gmail.com" "appindicatorsupport@rgcjonas.gmail.com" "clipboard-indicator@tudmotu.com" ];
+      #
+      # wispr-flow is the helper Wispr Flow pastes its dictation through
+      # (wispr-flow.nix). The app adds itself to this list, but the list is
+      # declared here, so its addition would be gone again at the next
+      # rebuild. It is listed on every machine to keep the desktops alike:
+      # where the app is not installed there is no such extension, and a
+      # name with nothing behind it is ignored.
+      enabled-extensions = [ "dash-to-dock@micxgx.gmail.com" "appindicatorsupport@rgcjonas.gmail.com" "clipboard-indicator@tudmotu.com" "wispr-flow@wispr.ai" ];
       favorite-apps = [ "thunderbird.desktop" "signal.desktop" "org.telegram.desktop" "firefox.desktop" "chromium-browser.desktop" "torbrowser.desktop" "org.gnome.Rhythmbox3.desktop" "org.gnome.Nautilus.desktop" "com.mitchellh.ghostty.desktop" "com.mitchellh.ghostty.plain.desktop" "bitwarden.desktop" "webstorm.desktop" "phpstorm.desktop" "pycharm.desktop" "sublime_text.desktop" "zotero.desktop" "calc.desktop" "writer.desktop" "gimp.desktop"];
     };
 

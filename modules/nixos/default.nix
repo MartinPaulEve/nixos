@@ -24,6 +24,7 @@
     ./transcribe.nix
     ./users.nix
     ./virtualisation.nix
+    ./wispr-flow
     ./vm.nix
   ];
 }

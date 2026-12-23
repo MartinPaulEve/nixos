@@ -26,6 +26,7 @@
     ./transcribe.nix
     ./unison.nix
     ./whipper.nix
+    ./wispr-flow.nix
     ./yubikey.nix
     ./zotero.nix
   ];

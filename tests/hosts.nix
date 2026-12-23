@@ -46,6 +46,16 @@ let
     # XDG folders there are fuse-mounted Mac shares; on local disks it is the
     # stock GNOME behaviour.
     "localsearch"
+    # Voice dictation; upstream builds it for x86_64 only
+    # (modules/nixos/wispr-flow, checked in tests/wispr_flow.nix).
+    "wispr-flow"
+  ];
+  # Its login entry, menu entry and GNOME Shell extension
+  # (home/martin/wispr-flow.nix).
+  wisprFlowHomeFiles = [
+    "/home/martin/.config/autostart/ai.wispr.Flow.desktop"
+    "/home/martin/.local/share/applications/ai.wispr.Flow.desktop"
+    "/home/martin/.local/share/gnome-shell/extensions/wispr-flow@wispr.ai"
   ];
   vmOnlyHomeFiles = [
     "/home/martin/.config/monitors.xml" # pins the virtual display
@@ -404,6 +414,7 @@ let
           ++ lib.optional (!hasNvidia metal) transcribeToml);
       home-files-metal-only = only (homeFiles metal) (homeFiles vm)
         == sorted (lib.optionals (hasNvidia metal) standaloneTranscribeFiles
+          ++ wisprFlowHomeFiles
           ++ hostHomeFiles name);
       user-services-vm-only = only (userServices vm) (userServices metal)
         == sorted (vmOnlyUserServices ++ excludedMountServices metal);
@@ -647,3 +658,5 @@ vmChecks
   metalHosts
 # Shares mounted from a private file (modules/nixos/cifs-shares).
 // import ./cifs_shares.nix { inherit flake lib; }
+# Wispr Flow, on the machines upstream builds it for (modules/nixos/wispr-flow).
+// import ./wispr_flow.nix { inherit flake lib; }
