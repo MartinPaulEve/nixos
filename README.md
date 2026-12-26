@@ -23,6 +23,7 @@ hosts/                     One directory per machine; the directory name is the 
     dropbox.nix            The Dropbox client, as a user service, synchronising the copy of the folder on that partition
     storage.nix            The 16TB hard drive (NTFS, shared with Windows) at /srv/storage, linked as ~/mounts/storage
     jellyfin.nix           Jellyfin media server for the home network and the tailnet, serving /srv/storage/Library
+    ollama.nix             Ollama, serving the Qwen 3.8 language model from the graphics card to the tailnet
     ssh.nix                SSH logins with post-quantum keys only: the laptop's key, the key exchange and the host key
     hardware-configuration.nix
     monitors.xml           Three-monitor layout for the login screen (installed as /etc/xdg/monitors.xml)
@@ -101,6 +102,7 @@ tests/
   animal_bluetooth.nix     Checks animal's kernel and firmware can start its onboard Bluetooth adapter (builds; run by hand)
   animal_dropbox_vm.nix    Boots a VM to check the Dropbox client starts only with ~/Dropbox linked onto the mounted volume (run by hand)
   animal_jellyfin_vm.nix   Boots VMs to check Jellyfin answers the home network and nobody outside it (run by hand)
+  animal_ollama_vm.nix     Boots VMs to check Ollama answers the tailnet and no other network (run by hand)
   animal_ssh_vm.nix        Boots VMs to check which SSH keys get in to animal (run by hand)
   build_test.sh            Tests for what the rebuild scripts launch
   cifs_shares.nix          Checks for the CIFS shares, against stand-in private files in fixtures/ (part of hosts.nix)
@@ -108,6 +110,7 @@ tests/
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
+  qwen_functions_test.sh   Tests for the qwenload and qwenunload fish functions against a stand-in Ollama
   update_test.sh           Tests for what scripts/update.sh updates, and when it rebuilds
   update_wispr_flow_test.sh  Tests for scripts/update_wispr_flow.sh against made-up signed feeds
   wispr_flow.nix           Checks for Wispr Flow: all of it on x86_64, none of it elsewhere (part of hosts.nix)
@@ -646,6 +649,56 @@ volume unmountable when it hibernates, which its Fast Startup does on every
 shutdown unless turned off. Jellyfin's own settings (accounts, libraries,
 transcoding on the graphics card) are made in its web interface and kept in
 `/var/lib/jellyfin`, not in this repository.
+
+## A language model on animal
+
+`animal` runs [Ollama](https://ollama.com) (`hosts/animal/ollama.nix`) with
+one model, Qwen 3.8 (`qwen3.8:latest`: 27 billion parameters, 18GB), on its
+graphics card. The way in is Ollama's OpenAI-compatible API:
+
+    http://animal:11434/v1
+
+with `qwen3.8:latest` as the model and anything at all as the API key, which
+Ollama does not check. For example:
+
+    curl http://animal:11434/v1/chat/completions -H 'Content-Type: application/json' \
+      -d '{"model": "qwen3.8:latest", "messages": [{"role": "user", "content": "Hello"}]}'
+
+It answers this machine and machines on the tailnet, and no other network:
+Ollama listens on every interface but its port is not opened in the
+firewall, which lets Tailscale in for everything.
+`tests/animal_ollama_vm.nix` (its header says how) boots a small network to
+try exactly that. Ollama has no accounts or passwords, so everything on the
+tailnet can use it.
+
+The model is downloaded the first time the service starts (to
+`/var/lib/ollama`), loaded onto the card at every boot, and kept there, so
+no request waits for it to be read off the disk. Two things follow from the
+card having 32GB:
+
+- **The context is capped** at 65536 tokens (`contextLength` in the
+  module), where the model itself would take 262144. The context lives on
+  the card beside the model, and the card also carries the desktop and the
+  transcription model: at 65536 the model takes 22.5GB and about 5GB of the
+  card is left over, and at twice that it no longer fits. The module has
+  the measurements, and what to change to trade a little accuracy for a
+  longer context. Requests are served one at a time, each with the whole of
+  it. A request longer than the cap is not refused: Ollama drops the start
+  of it to make it fit, and says nothing.
+- **The card stays nearly full** while the model is loaded. Two fish
+  functions, which work from any machine on the tailnet, give the memory
+  back and take it again:
+
+      qwenunload      # unload the model, freeing the card
+      qwenload        # load it again, and say how much of it is on the card
+
+  Unloaded, the model comes back with `qwenload`, with the next request
+  anything makes of it, or when `animal` restarts. `nvidia-smi` shows what
+  is on the card; `ollama ps` (on `animal`) shows what Ollama has loaded,
+  and whether all of it is on the card (`100% GPU`).
+
+`journalctl -u ollama -u ollama-model-loader -u ollama-preload` has the
+download and the loading, if the model is not there after a boot.
 
 ## SSH into animal
 
