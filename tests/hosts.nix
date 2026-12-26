@@ -95,7 +95,18 @@ let
   # What one machine is there to do besides being a desktop: a service no
   # other machine runs.
   hostServices = {
-    animal = [ "jellyfin" ]; # hosts/animal/jellyfin.nix
+    animal = [
+      "jellyfin" # hosts/animal/jellyfin.nix
+      # hosts/animal/ollama.nix: the server, the unit that downloads the
+      # model, and the one that loads it onto the graphics card.
+      "ollama"
+      "ollama-model-loader"
+      "ollama-preload"
+    ];
+  };
+  # ...and the programs that come with such a service.
+  hostSystemPackages = {
+    animal = [ "ollama" ]; # hosts/animal/ollama.nix
   };
 
   # User services one machine has for its own disks, each with the target
@@ -403,7 +414,7 @@ let
         only (systemPkgs vm) (systemPkgs metal) == vmOnlySystemPackages;
       system-packages-metal-only =
         withoutGpuDriver (only (systemPkgs metal) (systemPkgs vm))
-        == metalOnlySystemPackages;
+        == sorted (metalOnlySystemPackages ++ (hostSystemPackages.${name} or [ ]));
       user-packages-identical = userPkgs vm == userPkgs metal;
       home-packages-identical = homePkgs vm == homePkgs metal;
       fonts-identical = fonts vm == fonts metal;
@@ -602,6 +613,40 @@ let
         metal.services.jellyfin.enable
         && !metal.services.jellyfin.openFirewall
         && !(builtins.elem 8096 metal.networking.firewall.allowedTCPPorts)
+        && builtins.elem metal.services.tailscale.interfaceName
+          metal.networking.firewall.trustedInterfaces;
+      # A language model, served by Ollama from the graphics card
+      # (hosts/animal/ollama.nix): the build of Ollama that can use an NVIDIA
+      # card, not the one that would run the model on the processor.
+      ollama-runs-on-the-graphics-card =
+        metal.services.ollama.enable
+        && metal.services.ollama.package.outPath == host.pkgs.ollama-cuda.outPath;
+      # The model it is there to serve, downloaded if it is not there yet.
+      ollama-serves-qwen = metal.services.ollama.loadModels == [ "qwen3.8:latest" ];
+      # Once loaded the model stays on the card, however long it sits unused.
+      ollama-keeps-the-model-loaded =
+        (metal.systemd.services.ollama.environment.OLLAMA_KEEP_ALIVE or null) == "-1";
+      # The model's own context window (256K tokens) does not fit on the card
+      # beside the model, so there is a smaller one, and all of it goes to
+      # one request at a time rather than being divided between several.
+      ollama-context-is-capped =
+        let
+          env = metal.systemd.services.ollama.environment or { };
+          context = lib.toIntBase10 (env.OLLAMA_CONTEXT_LENGTH or "0");
+        in
+        context > 0 && context < 262144 && (env.OLLAMA_NUM_PARALLEL or null) == "1";
+      # It listens for other machines, not just this one...
+      ollama-listens-beyond-this-machine =
+        metal.services.ollama.enable
+        && !(builtins.elem metal.services.ollama.host [ "127.0.0.1" "localhost" "::1" "[::1]" ]);
+      # ...but its port is not opened to whatever network the machine is on:
+      # Tailscale is let in as it is for everything else, and that is all
+      # (tests/animal_ollama_vm.nix tries it).
+      ollama-not-open-to-every-network =
+        metal.services.ollama.enable
+        && !metal.services.ollama.openFirewall
+        && !(builtins.elem metal.services.ollama.port
+          metal.networking.firewall.allowedTCPPorts)
         && builtins.elem metal.services.tailscale.interfaceName
           metal.networking.firewall.trustedInterfaces;
       # Logging in over SSH takes a post-quantum key (hosts/animal/ssh.nix;

@@ -34,6 +34,8 @@
     # Jellyfin, serving the media library on that drive to the home network
     # and the tailnet.
     ./jellyfin.nix
+    # Ollama, serving a language model from the graphics card to the tailnet.
+    ./ollama.nix
     # Who may log in over SSH, and with what kind of key.
     ./ssh.nix
   ];
