@@ -5,6 +5,7 @@
   imports = [
     ./audio.nix
     ./boot.nix
+    ./cifs-shares
     ./desktop.nix
     ./email.nix
     ./espanso.nix
@@ -23,6 +24,7 @@
     ./transcribe.nix
     ./users.nix
     ./virtualisation.nix
+    ./wispr-flow
     ./vm.nix
   ];
 }

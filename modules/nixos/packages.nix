@@ -198,6 +198,7 @@ in
     net-tools                # Legacy net utilities (ifconfig, netstat, …)
     expect                   # Scripts interactive command-line programs
     libargon2                # Argon2 password hashing (CLI + library)
+    openssl                  # TLS / crypto toolkit (update_wispr_flow.sh checks a signature with it)
 
     # --- Terminal / shell enhancements ---
     eza                      # Modern `ls` replacement

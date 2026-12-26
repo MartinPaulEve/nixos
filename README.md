@@ -23,6 +23,7 @@ hosts/                     One directory per machine; the directory name is the 
     dropbox.nix            The Dropbox client, as a user service, synchronising the copy of the folder on that partition
     storage.nix            The 16TB hard drive (NTFS, shared with Windows) at /srv/storage, linked as ~/mounts/storage
     jellyfin.nix           Jellyfin media server for the home network and the tailnet, serving /srv/storage/Library
+    ssh.nix                SSH logins with post-quantum keys only: the laptop's key, the key exchange and the host key
     hardware-configuration.nix
     monitors.xml           Three-monitor layout for the login screen (installed as /etc/xdg/monitors.xml)
   nixos-amd64/             Bare metal: AMD CPU + NVIDIA card (see AMD64.md); copy it to add a machine
@@ -39,6 +40,7 @@ modules/
   nixos/                   System-level modules, aggregated by default.nix
     audio.nix              PipeWire
     boot.nix               Bootloader (systemd-boot unless the host imports grub.nix), kernel, Plymouth splash
+    cifs-shares/           CIFS shares as fstab entries, never mounted automatically; addresses + mountpoints come from a private file on the machine
     desktop.nix            X11, GNOME, GNOME Tweaks, Firefox, ghostty as the xdg default terminal
     email.nix              Thunderbird
     espanso.nix            espanso text expander: Wayland build, user service, uinput access
@@ -56,9 +58,10 @@ modules/
     security.nix           SSH, 1Password, YubiKey, GnuPG
     shutdown.nix           Shutdown latency fixes (caps user-service stop timeouts)
     transcribe.nix         Runtime deps for mpe-transcribe voice transcription (ydotool, clipboard, groups)
-    users.nix              User accounts, login shell, SSH authorized keys
+    users.nix              User accounts, login shell, SSH authorized keys (a host can have its own list)
     virtualisation.nix     Docker
     vm.nix                 QEMU/SPICE test-VM variant (build-vm only; never affects the real system)
+    wispr-flow/            Wispr Flow voice dictation (x86_64 only): upstream's AppImage, its version + hash in pin.json
 home/                      Home Manager wiring, attached as a NixOS module
   default.nix              Enables home-manager and attaches per-user config
   martin/                  Per-user configuration
@@ -86,6 +89,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     transcribe.nix         mpe-transcribe voice transcription: standalone on an NVIDIA machine, client of the Mac on the Parallels guest
     unison.nix             Unison sync profile (the folders synchronised can be set per host)
     whipper.nix            Whipper CD ripper package + config
+    wispr-flow.nix         Wispr Flow's login entry, menu entry and GNOME Shell extension, declared so the app does not write its own
     zotero.nix             Registers the Zotero LibreOffice extension (per-user)
     functions/             Fish functions, linked into ~/.config/fish/functions
     gnome/                 GNOME assets (monitors.xml display layout)
@@ -97,15 +101,22 @@ tests/
   animal_bluetooth.nix     Checks animal's kernel and firmware can start its onboard Bluetooth adapter (builds; run by hand)
   animal_dropbox_vm.nix    Boots a VM to check the Dropbox client starts only with ~/Dropbox linked onto the mounted volume (run by hand)
   animal_jellyfin_vm.nix   Boots VMs to check Jellyfin answers the home network and nobody outside it (run by hand)
+  animal_ssh_vm.nix        Boots VMs to check which SSH keys get in to animal (run by hand)
+  build_test.sh            Tests for what the rebuild scripts launch
+  cifs_shares.nix          Checks for the CIFS shares, against stand-in private files in fixtures/ (part of hosts.nix)
+  cifs_shares_vm.nix       Boots VMs to check an ordinary user can mount, use and unmount a share (run by hand)
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
-  update_test.sh           Tests for which inputs scripts/update.sh updates
+  update_test.sh           Tests for what scripts/update.sh updates, and when it rebuilds
+  update_wispr_flow_test.sh  Tests for scripts/update_wispr_flow.sh against made-up signed feeds
+  wispr_flow.nix           Checks for Wispr Flow: all of it on x86_64, none of it elsewhere (part of hosts.nix)
 scripts/                   Environment-management commands (on PATH; see scripts/README.md)
   install.sh               Set a machine up from a base NixOS install: asks for hostname + hardware, writes hosts/<name>
   build_aarch64_mac.sh     Rebuild + switch the Mac/Parallels guest
   build_amd64_metal.sh     Rebuild + switch a bare-metal machine (output chosen by hostname)
-  update.sh                Update nixpkgs, nixpkgs-php + home-manager, rebuild this machine, show what changed
+  update.sh                Update nixpkgs, nixpkgs-php + home-manager and Wispr Flow, rebuild this machine, show what changed
+  update_wispr_flow.sh     Pin upstream's latest Wispr Flow build (run by update.sh)
   check_hosts.sh           Check the two hosts still evaluate to the same packages and home
   build_x86_vm_spice.sh    Build the x86_64 SPICE test VM
   vm_start.sh              Start the test VM (headless, SPICE on localhost:5930)
@@ -124,6 +135,17 @@ patches) and the system is rebuilt. Nothing updates in the background. Run
 and whether a reboot is needed for a new kernel. `update.sh --all` also pulls
 the latest `claude-code`, `herdr` and `worksummary`.
 
+The same run keeps Wispr Flow current. It is not a flake input: it is
+upstream's AppImage at a version and hash pinned in
+`modules/nixos/wispr-flow/pin.json`, and from `/nix/store` it cannot update
+itself. `update.sh` therefore runs `update_wispr_flow.sh`, which reads the
+update feed the app's own updater reads, checks its signature against
+upstream's release keys, and commits the new version and hash; a moved pin
+triggers the rebuild just as a moved lock does (on the x86_64 machines, the
+only ones with the app). `update.sh wispr-flow` does only that. If the feed
+cannot be fetched or its signature is refused, the script says so and carries
+on with everything else.
+
 Each stable release is supported for about a month after the next one ships
 (releases land in May and November). Moving to a new release means changing
 the `nixpkgs` and `home-manager` branch names in `flake.nix`, then
@@ -136,7 +158,8 @@ duplicate store files, and the boot menu lists the last 10 generations.
 
 Outside the flake: `~/.local/share/mpe-transcribe` is a plain clone
 (`git pull`); `sequoia-cli` and `gpgfrontend` are hash-pinned in `packages.nix` and
-need manual version bumps; Firefox extensions and `uv`-managed Pythons update
+need manual version bumps (Wispr Flow is hash-pinned too, but `update.sh`
+moves its pin); Firefox extensions and `uv`-managed Pythons update
 themselves.
 
 ## Packages
@@ -176,6 +199,7 @@ installs one as a side effect:
 | `modules/nixos/transcribe.nix` | `wl-clipboard` (`wl-copy`/`wl-paste`), `ydotool` + `ydotoold` |
 | `modules/nixos/keyd.nix` | keyd (system-wide key remapping daemon) |
 | `modules/nixos/immurok/` | The immurok fingerprint key's companion app, built from source: `immurok-daemon`, `immurok-cli`, `imk`, the "immurok" settings app, `pam_immurok.so` |
+| `modules/nixos/wispr-flow/` | Wispr Flow voice dictation, from upstream's AppImage (x86_64 machines only) |
 | `modules/nixos/users.nix` | `users.martin.packages`: Thunderbird (duplicate of `email.nix`'s, harmless), Python 3, the dash-to-dock, appindicator and clipboard-indicator GNOME Shell extensions |
 | `modules/nixos/fonts.nix` | Nerd Fonts (CaskaydiaCove, Symbols Only) |
 | `home/martin/shell.nix` | Starship prompt, Atuin shell history |
@@ -264,6 +288,31 @@ plugins, so under GNOME it runs through XWayland; Qt falls back to that by
 itself, with a few `qt.qpa.wayland` lines on stderr when started from a
 terminal. (`gpa` was tried as a front-end first and removed again: it
 crashes at startup on this system.)
+
+[Wispr Flow](https://wisprflow.ai) is voice dictation: hold a key, speak, and
+the text lands in the focused window, transcribed on Wispr's servers. It is
+declared in `modules/nixos/wispr-flow/`, which wraps upstream's AppImage the
+same way. Upstream builds it for x86_64 only, so the bare-metal machines have
+it and the aarch64 Parallels guest does not. It is in the app menu and starts
+at login, in the tray. The app expects to manage itself, and three of the
+files it would write go wrong on NixOS, so `home/martin/wispr-flow.nix`
+declares them instead: its login entry (the app's own points at the unwrapped
+binary in `/nix/store`), a menu entry in the home directory (the app's own is
+a hidden placeholder that would take it out of the menu), and the GNOME Shell
+extension it pastes through (the app's own is a read-only copy it could never
+replace). That file's comments have the detail, including what the app logs
+when it finds its login entry is not its own to rewrite. Two consequences:
+"Launch at login" in the app's settings only holds until the next rebuild, so
+turn it off in `wispr-flow.nix` instead; and new builds arrive through
+`update.sh` (above), not the app's updater, which stays idle.
+
+One-time setup per machine, after the first rebuild with it: open "Wispr
+Flow", sign in, pick the microphone and the shortcut, then log out and in
+again so the desktop loads the extension. The dictation shortcut is a GNOME
+custom shortcut the app registers for itself (Settings → Keyboard); account,
+settings and history live in `~/.config/Wispr Flow`. It runs beside
+mpe-transcribe (below) without either knowing of the other, so give the two
+different shortcuts.
 
 Sublime Text plugins are pinned declaratively in `home/martin/sublime.nix`
 rather than installed at runtime through Package Control: each plugin's release
@@ -380,7 +429,7 @@ after booting), the firmware is starting the other bootloader. `bootctl
 status` lists the firmware's boot entries in order, and `grep -c BOOT_IMAGE
 /proc/cmdline` prints 1 when GRUB started the running system. Either import
 `grub.nix` in the host (or remove it) to match, or switch the firmware over
-once with `sudo nixos-rebuild switch --install-bootloader --flake
+once with `sudo nixos-rebuild switch --install-bootloader --impure --flake
 ~/nixos#$(hostname)`, which installs the configured bootloader and puts it
 first in the boot order.
 
@@ -598,6 +647,36 @@ shutdown unless turned off. Jellyfin's own settings (accounts, libraries,
 transcoding on the graphics card) are made in its web interface and kept in
 `/var/lib/jellyfin`, not in this repository.
 
+## SSH into animal
+
+Every machine runs sshd with passwords off (`modules/nixos/security.nix`),
+so a key on the list in `modules/nixos/users.nix` is the only way in.
+`animal` has a list of its own (`hosts/animal/ssh.nix`), holding one key:
+the laptop's post-quantum one, an ML-DSA-44 + Ed25519 hybrid
+(`ssh-mldsa44-ed25519`, which needs OpenSSH 10.6 at both ends). That is
+also the only kind of key `animal` accepts: an Ed25519 or RSA key is turned
+away even if it is on the list. To let another machine in, make it a key of
+that kind (`ssh-keygen -t mldsa44-ed25519`), add the public half to the
+list and rebuild.
+
+The list in the repository is the whole of it. Elsewhere sshd also reads
+`~/.ssh/authorized_keys`; on `animal` it does not, so a key added there by
+hand does nothing.
+
+The rest of the connection is held to the same standard. The session's keys
+are agreed only by an exchange with a post-quantum half (ML-KEM or NTRU
+Prime, each paired with X25519), with no older exchange to fall back on, so
+a client too old for those cannot connect at all. And `animal` proves who it
+is with a post-quantum host key, `/etc/ssh/ssh_host_mldsa44_ed25519_key`,
+and no other. A machine that knows `animal` only by the RSA or Ed25519 key
+it was installed with refuses to connect ("host key has changed"): remove
+its record with `ssh-keygen -R animal`, connect, and compare the
+fingerprint it shows with the output of
+`ssh-keygen -lf /etc/ssh/ssh_host_mldsa44_ed25519_key.pub` on `animal`.
+
+`tests/animal_ssh_vm.nix` (its header says how) boots two small machines
+and tries each of these: which keys get in, and what is turned away.
+
 ## Dropbox on animal
 
 `animal` runs the official Dropbox client (`hosts/animal/dropbox.nix`) as a
@@ -712,6 +791,68 @@ list in `home/martin/mounts.nix` — keep the two in sync when adding a mount
 NAS hostnames resolve over Tailscale MagicDNS, so the tailnet must be up for
 those mounts to connect.
 
+## CIFS shares
+
+Four CIFS shares are ordinary `/etc/fstab` entries on every machine
+(`modules/nixos/cifs-shares`). None mounts on its own (`noauto`), so nothing
+waits for a server at boot or login; `user` lets martin mount and unmount one
+without sudo:
+
+```sh
+mount ~/mounts/shares/lg1
+umount ~/mounts/shares/lg1
+```
+
+Where the shares live, and where they are mounted, is not in this repository.
+The module holds only a template: a slot for each share (`sh`, `lg1`, `lg2`,
+`ia`) with the credentials file it logs in with and the protocol version it
+speaks. The address and the mountpoint of each slot come from a file on the
+machine itself, `~/.config/nixos/mounts.env`, which is never committed:
+
+```sh
+LG1_SHARE=192.0.2.11/share-two             # host/share, without the leading //
+LG1_MOUNTPOINT=/home/martin/mounts/shares/lg1
+```
+
+`modules/nixos/cifs-shares/mounts.env.example` is the file to copy on a new
+machine (`chmod 600` the copy). The two halves are merged when the system is
+built, with these consequences:
+
+- A flake build may not ordinarily read a file outside the flake, so the
+  rebuild has to be run with `--impure`. The build scripts below pass it. A
+  build without it cannot see the file and behaves as if it were missing.
+- A machine with no file still builds: it has no shares, and the build prints
+  a warning saying so. A file that leaves a slot's two lines out gives a
+  machine without that share (and a warning naming it), which is how one
+  machine does without a share the others have.
+- The addresses are kept out of the repository, not hidden from the machine:
+  they are in the `/etc/fstab` of the built system, in the Nix store, readable
+  by its users as any fstab is.
+
+The mountpoint directories, and any directory between them and the home
+directory, are created at boot, owned by martin (systemd-tmpfiles, like the
+sshfs mountpoints). Each share logs in with a credentials file of its own,
+named after its slot: `~/mounts/.shcred`, `.lg1cred`, `.lg2cred` and
+`.iacred` (`username=` and `password=` lines, mode 600). Those are likewise
+kept on the machine only, and are read when a share is mounted, so changing
+one needs no rebuild.
+
+These are fstab entries where the sshfs mounts above are deliberately not,
+because the reason does not carry over: a share logs in with a credentials
+file rather than a key held by the desktop session's SSH agent, so it does not
+matter that the mount helper runs outside that session. `mount.cifs` is
+installed setuid for the purpose, since `mount` gives up root before running a
+filesystem's helper for an ordinary user.
+
+That `mount.cifs` is built against libcap-ng rather than libcap, which is
+what nixpkgs builds it against. The libcap build cannot do a `user` mount that
+names a credentials file: it drops every capability and then fails to get back
+the one it reads the file with, stopping with `Unable to set current process
+capabilities: Operation not permitted` and a misleading `error 2 (No such file
+or directory) opening credential file`. `tests/cifs_shares_vm.nix` (its header
+says how) boots a machine with the module beside one serving a share, and
+mounts, writes to and unmounts it as an ordinary user.
+
 ## Rebuilding
 
 Three hardware environments build from this flake, each with a script in
@@ -720,7 +861,7 @@ Three hardware environments build from this flake, each with a script in
 The aarch64 Parallels guest on the Mac:
 
 ```sh
-build_aarch64_mac.sh        # sudo nixos-rebuild switch --flake ~/nixos#nixos
+build_aarch64_mac.sh        # sudo nixos-rebuild switch --impure --flake ~/nixos#nixos
 ```
 
 A new machine is set up once with `install.sh`, run on a base NixOS install:
@@ -732,11 +873,13 @@ A bare-metal machine after that; the flake
 output is the machine's hostname, which is its directory name under `hosts/`:
 
 ```sh
-build_amd64_metal.sh        # sudo nixos-rebuild switch --flake ~/nixos#$(hostname)
+build_amd64_metal.sh        # sudo nixos-rebuild switch --impure --flake ~/nixos#$(hostname)
 ```
 
 Each script refuses to run on the wrong architecture, and `update.sh` picks
-the right one for the machine it is run on. Update inputs with
+the right one for the machine it is run on. `--impure` is there so that the
+build can read the machine's private mounts file (see "CIFS shares" above);
+nothing else in the configuration depends on it. Update inputs with
 `nix flake update` (commit the resulting `flake.lock`).
 
 All the machines are meant to stay the same system. After changing anything

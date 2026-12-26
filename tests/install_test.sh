@@ -199,6 +199,10 @@ check "F: esp at /boot" "$(get "$f" .esp)" /boot
 check "F: whole system evaluates" "$(get "$f" .buildable)" true
 check "F: the first switch installs the bootloader" \
   "$(grep -c -- 'nixos-rebuild switch --install-bootloader' "$WORK/out.log")" 1
+# ...and can read the machine's private mounts file, which is outside the
+# flake (modules/nixos/cifs-shares).
+check "F: the first switch can read the private mounts file" \
+  "$(grep -c -- 'nixos-rebuild switch --install-bootloader --impure' "$WORK/out.log")" 1
 
 # GRUB enabled in the base configuration (written as an attribute set, with
 # systemd-boot turned off beside it), on a machine whose command line does

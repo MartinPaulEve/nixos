@@ -46,6 +46,16 @@ let
     # XDG folders there are fuse-mounted Mac shares; on local disks it is the
     # stock GNOME behaviour.
     "localsearch"
+    # Voice dictation; upstream builds it for x86_64 only
+    # (modules/nixos/wispr-flow, checked in tests/wispr_flow.nix).
+    "wispr-flow"
+  ];
+  # Its login entry, menu entry and GNOME Shell extension
+  # (home/martin/wispr-flow.nix).
+  wisprFlowHomeFiles = [
+    "/home/martin/.config/autostart/ai.wispr.Flow.desktop"
+    "/home/martin/.local/share/applications/ai.wispr.Flow.desktop"
+    "/home/martin/.local/share/gnome-shell/extensions/wispr-flow@wispr.ai"
   ];
   vmOnlyHomeFiles = [
     "/home/martin/.config/monitors.xml" # pins the virtual display
@@ -404,6 +414,7 @@ let
           ++ lib.optional (!hasNvidia metal) transcribeToml);
       home-files-metal-only = only (homeFiles metal) (homeFiles vm)
         == sorted (lib.optionals (hasNvidia metal) standaloneTranscribeFiles
+          ++ wisprFlowHomeFiles
           ++ hostHomeFiles name);
       user-services-vm-only = only (userServices vm) (userServices metal)
         == sorted (vmOnlyUserServices ++ excludedMountServices metal);
@@ -593,6 +604,35 @@ let
         && !(builtins.elem 8096 metal.networking.firewall.allowedTCPPorts)
         && builtins.elem metal.services.tailscale.interfaceName
           metal.networking.firewall.trustedInterfaces;
+      # Logging in over SSH takes a post-quantum key (hosts/animal/ssh.nix;
+      # tests/animal_ssh_vm.nix tries it on a running system). No other kind
+      # of key is on the list...
+      ssh-login-keys-are-post-quantum =
+        let keys = metal.users.users.martin.openssh.authorizedKeys.keys; in
+        keys != [ ]
+        && builtins.all (lib.hasPrefix "ssh-mldsa44-ed25519 ") keys;
+      # ...and the list is the one in this repository: a key added by hand
+      # to ~/.ssh/authorized_keys opens nothing.
+      ssh-login-keys-from-this-repository-only =
+        !metal.services.openssh.authorizedKeysInHomedir;
+      # Nor would any other kind be accepted if it were on the list.
+      ssh-accepts-post-quantum-keys-only =
+        (metal.services.openssh.settings.PubkeyAcceptedAlgorithms or null)
+        == "ssh-mldsa44-ed25519";
+      # The machine proves who it is with a post-quantum key as well, and
+      # with no other.
+      ssh-host-keys-are-post-quantum =
+        let keys = metal.services.openssh.hostKeys; in
+        keys != [ ]
+        && builtins.all (key: key.type == "mldsa44-ed25519") keys;
+      # And the session's own keys are agreed by an exchange with a
+      # post-quantum half, with no older exchange to fall back on.
+      ssh-key-exchange-is-post-quantum =
+        let exchanges = metal.services.openssh.settings.KexAlgorithms; in
+        exchanges != [ ]
+        && builtins.all
+          (e: lib.hasPrefix "mlkem768" e || lib.hasPrefix "sntrup761" e)
+          exchanges;
       # PCIe link power saving stays off, as on this machine's Ubuntu install
       # (hosts/animal/default.nix has the story).
       pcie-links-stay-awake =
@@ -616,3 +656,7 @@ vmChecks
   (name: host: lib.mapAttrs' (check: lib.nameValuePair "${name}: ${check}")
     (metalChecks name host))
   metalHosts
+# Shares mounted from a private file (modules/nixos/cifs-shares).
+// import ./cifs_shares.nix { inherit flake lib; }
+# Wispr Flow, on the machines upstream builds it for (modules/nixos/wispr-flow).
+// import ./wispr_flow.nix { inherit flake lib; }
