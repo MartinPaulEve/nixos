@@ -8,6 +8,7 @@
 {
   imports = [
     ./hardware-configuration.nix
+    ./ssh.nix
   ];
 
   # Early KMS on the guest's paravirtualised GPU, so the Plymouth splash is

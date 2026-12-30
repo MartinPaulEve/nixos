@@ -6,6 +6,22 @@ Host waldorf
 	IdentityAgent /home/martin/.bitwarden-ssh-agent.sock
 	IdentityFile /home/martin/.ssh/id_ed25519_waldorf.pub
 
+Host nixos
+        HostName nixos
+        User martin
+        ForwardAgent yes
+        Port 2226
+        IdentitiesOnly yes
+        IdentityFile /home/martin/.ssh/id_mldsa44_ed25519
+
+Host animal
+        HostName animal
+        User martin
+        ForwardAgent yes
+        Port 2226
+        IdentitiesOnly yes
+        IdentityFile /home/martin/.ssh/id_mldsa44_ed25519
+
 Host hetzner-vps
         HostName hetzner-vps
         User martin
