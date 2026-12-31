@@ -218,7 +218,7 @@ def api_with_a_slot(serve, devices_file):
 def test_slot_names_are_looked_up_in_the_private_mounts_file(here, tmp_path, api_keys, api_with_a_slot):
     environ = home_with(tmp_path, api_keys, "FILMS_MOUNTPOINT=/home/martin/mounts/shares/films\n")
     nas = open_nas(environ, here, api_with_a_slot)
-    assert [share.path for share in nas.shares(nas.boxes[0])] == [
+    assert [share.path for share in nas.here.shares(nas.boxes[0])] == [
         "/home/martin/mounts/shares/films"]
 
 
@@ -226,7 +226,7 @@ def test_a_machine_without_the_private_mounts_file_still_has_its_boxes(here, tmp
                                                                         api_with_a_slot):
     nas = open_nas(home_with(tmp_path, api_keys), here, api_with_a_slot)
     assert [box.name for box in nas.boxes] == list(EVERY)
-    assert [share.path for share in nas.shares(nas.boxes[0])] == [None]
+    assert [share.path for share in nas.here.shares(nas.boxes[0])] == [None]
 
 
 def test_the_private_mounts_file_can_be_somewhere_else(here, tmp_path, api_keys, api_with_a_slot):
@@ -235,7 +235,7 @@ def test_the_private_mounts_file_can_be_somewhere_else(here, tmp_path, api_keys,
     elsewhere.write_text("FILMS_MOUNTPOINT=/mnt/films\n")
     environ["NAS_MOUNTS_FILE"] = str(elsewhere)
     nas = open_nas(environ, here, api_with_a_slot)
-    assert [share.path for share in nas.shares(nas.boxes[0])] == ["/mnt/films"]
+    assert [share.path for share in nas.here.shares(nas.boxes[0])] == ["/mnt/films"]
 
 
 def test_the_api_is_on_animal_unless_told_otherwise(here, tmp_path, api_keys):

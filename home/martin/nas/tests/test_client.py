@@ -9,9 +9,9 @@ import threading
 import pytest
 from conftest import ADDRESSES, API, MACS
 from nasboxes.auth import Verifier
-from nasboxes.client import Api, ApiError, RemoteNas
+from nasboxes.client import Api, ApiError, RemoteNas, Row
 from nasboxes.devices import Box
-from nasboxes.nas import Mounting, Nas, Outcome, Share, Status, WakeError
+from nasboxes.nas import Mounting, Nas, Outcome, Status, WakeError
 from nasboxes.server import create_app
 
 pytestmark = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="needs ssh-keygen")
@@ -119,36 +119,89 @@ def test_waking_several_boxes_when_none_can_be_woken(nas, lan):
     assert all("no local network" in problem for problem in problems.values())
 
 
-# --- shares: this machine's own -------------------------------------------
+# --- the status screen's rows, which the API keeps ---------------------------
 
 
-def test_a_boxs_shares_are_the_ones_on_this_machine(nas, lan, here):
-    here.mounted = {MUSIC}
-    lan.mounted = {ITS_FILMS}
-    assert nas.shares(box(nas, "alpha")) == [
-        Share("films", FILMS, False), Share("music", MUSIC, True)]
+def test_the_rows_are_what_the_api_knows_of_each_box(nas, lan, here):
+    lan.on("alpha", "beta").box("beta").ssh = "closed"
+    lan.mounted = {ITS_MUSIC}
+    here.mounted = {FILMS, PHOTOS}
+    # This API is not running, and last looked before any of that was so.
+    seen = nas.rows(look=True)
+    assert seen.rows == (
+        Row(box(nas, "alpha"), True, ADDRESSES["alpha"], True,
+            (("films", False), ("music", True))),
+        # A share the API's machine has no place for is not mounted there.
+        Row(box(nas, "beta"), True, ADDRESSES["beta"], False, ((PHOTOS, False),)),
+        Row(box(nas, "gamma"), False, ADDRESSES["gamma"], False, ()),
+    )
+    assert seen.problem is None
 
 
-def test_mounting_is_done_on_this_machine(nas, lan, here):
+def test_the_rows_say_when_the_api_last_looked(nas):
+    first = nas.rows()
+    assert first.as_of > 0
+    assert nas.rows().as_of == first.as_of
+
+
+def test_asking_for_the_rows_asks_nothing_of_the_boxes(nas, lan, here):
+    lan.on("alpha")
+    nas.rows()
+    looked = (lan.box("alpha").pings, lan.box("alpha").ssh_connections)
+    lan.on("beta")
+    for _ in range(3):
+        seen = nas.rows()
+    assert seen.rows[1].on is False
+    assert (lan.box("alpha").pings, lan.box("alpha").ssh_connections) == looked
+    assert here.wire == [] and lan.box("alpha").pings == looked[0]
+
+
+def test_the_api_can_be_asked_to_look_again_first(nas, lan):
+    nas.rows()
+    lan.on("beta")
+    assert nas.rows(look=True).rows[1].on is True
+
+
+def test_shares_the_api_cannot_look_at_are_unknown_and_the_rows_say_why(nas, lan):
+    def mounts_text():
+        raise OSError("the mount helper on the host did not answer")
+    lan.mounts_text = mounts_text
+    lan.on("alpha")
+    seen = nas.rows(look=True)
+    assert "mount helper" in seen.problem
+    assert seen.rows[0].on is True and seen.rows[0].shares is None
+
+
+# --- shares: mounted on the machine the API runs on ------------------------
+
+
+def test_mounting_is_done_by_the_api_on_its_own_machine(nas, lan, here):
     lan.on("alpha")
     assert nas.mount(box(nas, "alpha")) == Mounting(done=("films", "music"))
-    assert here.mounted == {FILMS, MUSIC}
-    assert lan.mounted == set()
-
-
-def test_whether_the_box_is_on_for_mounting_is_asked_of_the_api(nas, here):
-    outcome = nas.mount(box(nas, "alpha"))
-    assert outcome.done == ()
-    assert [why for _, why in outcome.failed] == ["alpha is not on"] * 2
+    assert lan.mounted == {ITS_FILMS, ITS_MUSIC}
     assert here.mounted == set()
 
 
-def test_unmounting_is_done_on_this_machine(nas, lan, here):
-    here.mounted = {FILMS, MUSIC, PHOTOS}
-    lan.mounted = {ITS_FILMS}
+def test_a_mount_that_fails_says_why_for_each_share(nas, lan):
+    outcome = nas.mount(box(nas, "alpha"))
+    assert outcome.done == ()
+    assert outcome.failed == (("films", "alpha is not on"), ("music", "alpha is not on"))
+    assert lan.mounted == set()
+
+
+def test_unmounting_is_done_by_the_api_on_its_own_machine(nas, lan, here):
+    lan.mounted = {ITS_FILMS, ITS_MUSIC}
+    here.mounted = {FILMS, PHOTOS}
     assert nas.unmount(box(nas, "alpha")) == Mounting(done=("films", "music"))
-    assert here.mounted == {PHOTOS}
-    assert lan.mounted == {ITS_FILMS}
+    assert lan.mounted == set()
+    assert here.mounted == {FILMS, PHOTOS}
+
+
+def test_what_was_mounted_shows_in_the_rows_at_once(nas, lan):
+    lan.on("alpha")
+    assert nas.rows().rows[0].shares == (("films", False), ("music", False))
+    nas.mount(box(nas, "alpha"))
+    assert nas.rows().rows[0].shares == (("films", True), ("music", True))
 
 
 # --- shut down ------------------------------------------------------------
@@ -243,6 +296,8 @@ def test_a_key_the_api_does_not_know_gets_nothing_done(remote, api_keys, lan):
     lan.on("beta")
     with pytest.raises(WakeError, match="refused"):
         nas.wake(box(nas, "alpha"))
+    with pytest.raises(ApiError, match="refused"):
+        nas.mount(box(nas, "beta"))
     outcome = nas.shut_down(box(nas, "beta"))
     assert outcome.result == "failed" and "refused" in outcome.detail
     assert on(lan) == ["beta"]
@@ -252,6 +307,7 @@ def test_looking_needs_no_key_at_all(remote, tmp_path, lan):
     lan.on("alpha")
     nas = remote(key=tmp_path / "no-such-key")
     assert nas.answering()["alpha"] is True
+    assert nas.rows().rows[0].on is True
 
 
 def test_without_the_key_nothing_is_asked_and_the_key_is_named(remote, tmp_path, lan):
@@ -284,11 +340,12 @@ def test_an_api_that_goes_away_fails_each_thing_asked_of_it(nas, here, lan):
     assert outcome.result == "failed" and "could not reach the API" in outcome.detail
     # Nothing was unmounted for a shutdown that could not be asked for.
     assert here.mounted == {FILMS}
-    mounting = nas.mount(box(nas, "alpha"))
-    assert mounting.done == () and "could not reach the API" in mounting.failed[0][1]
-    # What is mounted here can still be seen, and unmounted.
-    assert nas.shares(box(nas, "alpha"))[0].mounted is True
-    assert nas.unmount(box(nas, "alpha")).done == ("films",)
+    with pytest.raises(ApiError):
+        nas.rows()
+    with pytest.raises(ApiError, match="could not reach the API"):
+        nas.mount(box(nas, "alpha"))
+    with pytest.raises(ApiError, match="could not reach the API"):
+        nas.unmount(box(nas, "alpha"))
 
 
 # --- over real HTTP, on this machine only ---------------------------------

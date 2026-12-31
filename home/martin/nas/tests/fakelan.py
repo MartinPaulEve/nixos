@@ -149,6 +149,8 @@ class FakeLan:
     # boxes' own network, and nothing there answers it. It can still mount
     # their shares, which it reaches some other way (over Tailscale).
     away: bool = False
+    # How many pings this machine has sent, whether or not any was answered.
+    pings_sent: int = 0
 
     # --- what the tests ask of it -------------------------------------
 
@@ -224,6 +226,7 @@ class FakeLan:
         return box.ssh if port == 22 else "closed"
 
     def ping(self, address):
+        self.pings_sent += 1
         box = self._box_at(address)
         if box is None:
             return False

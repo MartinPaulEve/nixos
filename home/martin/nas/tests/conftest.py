@@ -51,11 +51,9 @@ def here(lan, tmp_path):
     return FakeLan(workdir=workdir, boxes=lan.boxes, away=True)
 
 
-def through(app):
+def through(client):
     """A way of sending requests straight into the API, as its proxy hands
     them over: with the /nas taken off the front."""
-    client = TestClient(app, raise_server_exceptions=False)
-
     def send(method, url, body, timeout):
         assert url.startswith(API), url
         answer = client.request(method, url[len(API):], content=body)
@@ -70,11 +68,28 @@ def listed():
 @pytest.fixture
 def serve(lan, api_keys):
     """Puts the API in front of the made-up network; gives back a way of
-    sending it requests."""
-    def start(boxes=None, slots=None):
+    sending it requests.
+
+    Given `refresh_every`, the API is running: it looks at the boxes on its
+    own that often. Otherwise nothing happens in it between requests.
+    """
+    started = []
+
+    def start(boxes=None, slots=None, refresh_every=None):
         nas = Nas(listed() if boxes is None else boxes, lan, slots=slots)
-        return through(create_app(nas, Verifier(api_keys.signers)))
-    return start
+        if refresh_every is None:
+            return through(TestClient(
+                create_app(nas, Verifier(api_keys.signers)), raise_server_exceptions=False))
+        client = TestClient(
+            create_app(nas, Verifier(api_keys.signers), refresh_every=refresh_every),
+            raise_server_exceptions=False)
+        client.__enter__()
+        started.append(client)
+        return through(client)
+
+    yield start
+    for client in started:
+        client.__exit__(None, None, None)
 
 
 @pytest.fixture
@@ -82,10 +97,10 @@ def remote(serve, here, api_keys):
     """What a command has to work with: the API, and the machine it is on.
 
     `slots` is this machine's private mounts file; `its_slots` the one on
-    the machine the API runs on.
+    the machine the API runs on. `refresh_every` sets the API running.
     """
-    def connect(boxes=None, slots=None, its_slots=None, key=None):
-        api = Api(API, key or api_keys.known, send=serve(boxes, its_slots))
+    def connect(boxes=None, slots=None, its_slots=None, key=None, refresh_every=None):
+        api = Api(API, key or api_keys.known, send=serve(boxes, its_slots, refresh_every))
         return RemoteNas(api, here, slots=slots)
     return connect
 

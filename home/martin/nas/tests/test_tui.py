@@ -10,12 +10,16 @@ from nasboxes.tui import StatusApp
 from textual.widgets import DataTable
 
 
-def app_for(remote, refresh_every=3600):
+def app_for(remote, refresh_every=3600, api_every=None):
     """The screen on a machine somewhere else, with the API in front of the
-    made-up network (the `remote` fixture)."""
-    # Unless a test is about it, no refreshing on a timer: a test looks
-    # when it has done something.
-    return StatusApp(remote(), refresh_every=refresh_every)
+    made-up network (the `remote` fixture).
+
+    Unless a test is about it, the screen does not ask again on a timer (a
+    test presses a key when it has done something) and the API is not
+    running, so it looks at the boxes only when something is done or it is
+    asked to. `api_every` sets it running, looking that often.
+    """
+    return StatusApp(remote(refresh_every=api_every), refresh_every=refresh_every)
 
 
 async def settle(app, pilot):
@@ -84,59 +88,62 @@ async def test_r_looks_again(lan, remote):
         assert state(app, "alpha") == "on"
 
 
-# --- keeping up to date on its own ------------------------------------------
+# --- keeping up to date: the API's doing, which the screen only shows --------
 
 
-def test_left_alone_it_looks_every_fifteen_seconds(remote):
-    assert StatusApp(remote()).refresh_every == 15
+def test_left_alone_it_asks_the_api_every_five_seconds(remote):
+    assert StatusApp(remote()).refresh_every == 5
 
 
 async def test_a_box_coming_on_is_noticed_without_a_key_being_pressed(lan, remote):
-    app = app_for(remote, refresh_every=0.1)
+    app = app_for(remote, refresh_every=0.1, api_every=0.05)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         assert state(app, "alpha") == "off"
         lan.on("alpha")
         assert await eventually(app, pilot, lambda: state(app, "alpha") == "on")
         # The rest of its row is brought up to date with it.
-        assert rows(app)["alpha"][2:4] == ["192.168.7.10", "yes"]
+        assert await eventually(app, pilot, lambda: rows(app)["alpha"][2:4] == ["192.168.7.10", "yes"])
 
 
 async def test_a_box_going_off_is_noticed_without_a_key_being_pressed(lan, remote):
     lan.on("alpha", "beta")
-    app = app_for(remote, refresh_every=0.1)
+    app = app_for(remote, refresh_every=0.1, api_every=0.05)
     async with app.run_test() as pilot:
         await settle(app, pilot)
-        assert state(app, "beta") == "on"
+        assert await eventually(app, pilot, lambda: state(app, "beta") == "on")
         lan.box("beta").on = False
         assert await eventually(app, pilot, lambda: state(app, "beta") == "off")
         assert rows(app)["beta"][3] == ""
         assert state(app, "alpha") == "on"
 
 
-async def test_keeping_up_to_date_is_done_by_ping_and_leaves_ssh_alone(lan, remote):
+async def test_the_screen_shows_what_the_api_knows_and_looks_at_nothing_itself(lan, remote, here):
     lan.on("alpha")
     app = app_for(remote, refresh_every=0.05)
     async with app.run_test() as pilot:
         await settle(app, pilot)
-        looked_at_first = lan.box("alpha").ssh_connections
-        pinged_at_first = lan.box("alpha").pings
-        # Long enough for it to have looked again several times.
-        assert await eventually(
-            app, pilot, lambda: lan.box("alpha").pings >= pinged_at_first + 3)
-        assert lan.box("alpha").ssh_connections == looked_at_first
         assert state(app, "alpha") == "on"
+        looked = (lan.box("alpha").pings, lan.box("alpha").ssh_connections)
+        first = app.sub_title
+        lan.on("beta")
+        # Long enough for the screen to have asked again several times...
+        await pilot.pause(0.5)
+        await settle(app, pilot)
+        # ...of an API that has not looked since: nothing has gone to the
+        # boxes, from there or from here, and the screen says what the API
+        # said, as of when the API said it.
+        assert (lan.box("alpha").pings, lan.box("alpha").ssh_connections) == looked
+        assert here.wire == [] and here.pings_sent == 0
+        assert state(app, "beta") == "off"
+        assert app.sub_title == first
 
 
-async def test_only_a_box_whose_state_changed_has_its_ssh_port_tried(lan, remote):
-    lan.on("alpha")
-    app = app_for(remote, refresh_every=0.1)
+async def test_the_screen_says_when_the_api_last_looked(lan, remote):
+    app = app_for(remote)
     async with app.run_test() as pilot:
         await settle(app, pilot)
-        alpha_before = lan.box("alpha").ssh_connections
-        lan.on("beta")
-        assert await eventually(app, pilot, lambda: rows(app)["beta"][3] == "yes")
-        assert lan.box("alpha").ssh_connections == alpha_before
+        assert re.fullmatch(r"as of \d\d:\d\d:\d\d", app.sub_title)
 
 
 async def test_w_wakes_the_selected_box(lan, remote):
@@ -271,19 +278,21 @@ MUSIC = "/home/martin/mounts/shares/music"
 PHOTOS = "/home/martin/mounts/my photos"
 
 
-ITS_FILMS = "/srv/shares/films"
+HERE_FILMS = "/home/martin/elsewhere/films"
 
 
-def app_with_shares(remote, here, refresh_every=3600):
+def app_with_shares(remote, lan, refresh_every=3600, api_every=None):
     """alpha serves two shares, beta one, gamma none: mounted, when they
-    are, on the machine the screen is on."""
-    here.fstab = {FILMS: "alpha", MUSIC: "alpha", PHOTOS: "beta"}
+    are, on the machine the API runs on. The machine the screen is on has
+    one of alpha's as well, somewhere of its own."""
+    lan.fstab = {FILMS: "alpha", MUSIC: "alpha", PHOTOS: "beta"}
     boxes = [
         Box("alpha", MACS["alpha"], ADDRESSES["alpha"], ("films", "music")),
         Box("beta", MACS["beta"], ADDRESSES["beta"], (PHOTOS,)),
         Box("gamma", MACS["gamma"], ADDRESSES["gamma"]),
     ]
-    nas = remote(boxes, slots={"films": FILMS, "music": MUSIC}, its_slots={"films": ITS_FILMS})
+    nas = remote(boxes, slots={"films": HERE_FILMS}, its_slots={"films": FILMS, "music": MUSIC},
+                 refresh_every=api_every)
     return StatusApp(nas, refresh_every=refresh_every)
 
 
@@ -291,54 +300,54 @@ def mounted(app, name):
     return rows(app)[name][4]
 
 
-async def test_each_row_says_how_many_of_the_boxs_shares_are_mounted(lan, remote, here):
+async def test_each_row_says_how_many_of_the_boxs_shares_are_mounted(lan, remote):
     lan.on("alpha")
-    here.mounted = {MUSIC}
-    app = app_with_shares(remote, here)
+    lan.mounted = {MUSIC}
+    app = app_with_shares(remote, lan)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         assert [mounted(app, name) for name in MACS] == ["1 of 2", "0 of 1", ""]
 
 
-async def test_m_mounts_the_selected_boxs_shares(lan, remote, here):
+async def test_m_mounts_the_selected_boxs_shares(lan, remote):
     lan.on("alpha", "beta")
-    app = app_with_shares(remote, here)
+    app = app_with_shares(remote, lan)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         await pilot.press("m")
         await settle(app, pilot)
-        assert here.mounted == {FILMS, MUSIC}
+        assert lan.mounted == {FILMS, MUSIC}
         assert [mounted(app, name) for name in MACS] == ["2 of 2", "0 of 1", ""]
-        assert "alpha" in message(app) and "mounted films, music" in message(app)
+        assert message(app) == "alpha: mounted films, music on animal.test"
 
 
-async def test_u_unmounts_the_selected_boxs_shares(lan, remote, here):
+async def test_u_unmounts_the_selected_boxs_shares(lan, remote):
     lan.on("alpha", "beta")
-    here.mounted = {FILMS, MUSIC, PHOTOS}
-    app = app_with_shares(remote, here)
+    lan.mounted = {FILMS, MUSIC, PHOTOS}
+    app = app_with_shares(remote, lan)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         await pilot.press("u")
         await settle(app, pilot)
-        assert here.mounted == {PHOTOS}
+        assert lan.mounted == {PHOTOS}
         assert [mounted(app, name) for name in MACS] == ["0 of 2", "1 of 1", ""]
-        assert "alpha" in message(app) and "unmounted films, music" in message(app)
+        assert message(app) == "alpha: unmounted films, music on animal.test"
 
 
-async def test_m_for_a_box_that_is_off_mounts_nothing_and_says_so(lan, remote, here):
-    app = app_with_shares(remote, here)
+async def test_m_for_a_box_that_is_off_mounts_nothing_and_says_so(lan, remote):
+    app = app_with_shares(remote, lan)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         await pilot.press("m")
         await settle(app, pilot)
-        assert here.mounted == set()
+        assert lan.mounted == set()
         assert "not on" in message(app)
 
 
-async def test_a_share_that_will_not_mount_says_why(lan, remote, here):
+async def test_a_share_that_will_not_mount_says_why(lan, remote):
     lan.on("alpha")
-    here.refuses = {FILMS: "mount error(13): Permission denied"}
-    app = app_with_shares(remote, here)
+    lan.refuses = {FILMS: "mount error(13): Permission denied"}
+    app = app_with_shares(remote, lan)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         await pilot.press("m")
@@ -348,9 +357,9 @@ async def test_a_share_that_will_not_mount_says_why(lan, remote, here):
         assert "films: mount error(13): Permission denied" in message(app)
 
 
-async def test_m_and_u_for_a_box_with_no_shares_say_so(lan, remote, here):
+async def test_m_and_u_for_a_box_with_no_shares_say_so(lan, remote):
     lan.on("gamma")
-    app = app_with_shares(remote, here)
+    app = app_with_shares(remote, lan)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         await pilot.press("down", "down", "m")
@@ -361,33 +370,34 @@ async def test_m_and_u_for_a_box_with_no_shares_say_so(lan, remote, here):
         assert "gamma" in message(app) and "no mountpoints" in message(app)
 
 
-async def test_shutting_a_box_down_from_the_screen_unmounts_its_shares_first(lan, remote, here):
+async def test_shutting_a_box_down_from_the_screen_unmounts_its_shares_first(lan, remote):
     lan.on("alpha")
-    here.mounted = {FILMS, MUSIC}
-    app = app_with_shares(remote, here)
+    lan.mounted = {FILMS, MUSIC}
+    app = app_with_shares(remote, lan)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         await pilot.press("s")
         await settle(app, pilot)
         await pilot.press("y")
         await settle(app, pilot)
-        assert here.mounted == set() and here.left_hanging == set()
+        assert lan.mounted == set() and lan.left_hanging == set()
         assert not lan.box("alpha").on
         assert mounted(app, "alpha") == "0 of 2"
-        assert "unmounted films, music" in message(app) and "shutting down" in message(app)
+        assert "unmounted films (on animal.test), music (on animal.test)" in message(app)
+        assert "shutting down" in message(app)
 
 
-async def test_what_is_mounted_is_kept_up_to_date_without_a_key_being_pressed(lan, remote, here):
+async def test_what_is_mounted_is_kept_up_to_date_without_a_key_being_pressed(lan, remote):
     lan.on("alpha")
-    app = app_with_shares(remote, here, refresh_every=0.1)
+    app = app_with_shares(remote, lan, refresh_every=0.1, api_every=0.05)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         assert mounted(app, "alpha") == "0 of 2"
-        here.mounted = {FILMS}
+        lan.mounted = {FILMS}
         assert await eventually(app, pilot, lambda: mounted(app, "alpha") == "1 of 2")
 
 
-async def test_q_quits(lan, remote, here):
+async def test_q_quits(lan, remote):
     app = app_for(remote)
     async with app.run_test() as pilot:
         await settle(app, pilot)
@@ -396,15 +406,62 @@ async def test_q_quits(lan, remote, here):
     assert not app.is_running
 
 
+async def test_the_mounted_column_is_the_api_machines_and_not_this_ones(lan, remote, here):
+    lan.on("alpha")
+    here.fstab = {HERE_FILMS: "alpha"}
+    here.mounted = {HERE_FILMS}
+    app = app_with_shares(remote, lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        assert mounted(app, "alpha") == "0 of 2"
+        await pilot.press("m")
+        await settle(app, pilot)
+        assert mounted(app, "alpha") == "2 of 2"
+        # m mounted there, and left this machine as it was.
+        assert lan.mounted == {FILMS, MUSIC} and here.mounted == {HERE_FILMS}
+        await pilot.press("u")
+        await settle(app, pilot)
+        assert mounted(app, "alpha") == "0 of 2"
+        assert lan.mounted == set() and here.mounted == {HERE_FILMS}
+
+
+async def test_shares_the_api_cannot_look_at_are_shown_as_unknown_and_the_screen_says_why(lan, remote):
+    def mounts_text():
+        raise OSError("the mount helper on the host did not answer")
+    lan.mounts_text = mounts_text
+    lan.on("alpha")
+    app = app_with_shares(remote, lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        assert state(app, "alpha") == "on"
+        assert [mounted(app, name) for name in MACS] == ["?", "?", "?"]
+        assert "mount helper" in message(app)
+
+
+async def test_a_mount_the_api_cannot_be_asked_for_says_so(lan, remote):
+    lan.on("alpha")
+    app = app_with_shares(remote, lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        app.nas.api.send = unreachable
+        await pilot.press("m")
+        await settle(app, pilot)
+        # The screen is still there, and says what is wrong (of the mount,
+        # or of the look it takes after one: both failed the same way).
+        assert app.is_running
+        assert "could not reach the API" in message(app)
+        assert lan.mounted == set()
+
+
 # --- the API ------------------------------------------------------------------
 
 
-async def test_the_other_machines_shares_are_unmounted_too_and_the_screen_says_so(lan, remote, here):
+async def test_a_shutdown_unmounts_this_machines_shares_of_the_box_as_well(lan, remote, here):
     lan.on("alpha")
-    lan.fstab = {ITS_FILMS: "alpha"}
-    lan.mounted = {ITS_FILMS}
-    here.mounted = {MUSIC}
-    app = app_with_shares(remote, here)
+    lan.mounted = {MUSIC}
+    here.fstab = {HERE_FILMS: "alpha"}
+    here.mounted = {HERE_FILMS}
+    app = app_with_shares(remote, lan)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         await pilot.press("s")
@@ -413,12 +470,12 @@ async def test_the_other_machines_shares_are_unmounted_too_and_the_screen_says_s
         await settle(app, pilot)
         assert lan.mounted == set() and here.mounted == set()
         assert not lan.box("alpha").on
-        assert "unmounted music, films (on animal.test)" in message(app)
+        assert "unmounted films, music (on animal.test)" in message(app)
 
 
 async def test_the_screen_does_nothing_on_the_network_it_is_on(lan, remote, here):
     lan.on("alpha")
-    app = app_for(remote, refresh_every=0.05)
+    app = app_for(remote, refresh_every=0.05, api_every=0.05)
     async with app.run_test() as pilot:
         await settle(app, pilot)
         await pilot.press("down", "w")

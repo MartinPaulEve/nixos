@@ -1,23 +1,26 @@
-"""The status screen: a row for each box, kept up to date.
+"""The status screen: a row for each box, as the API knows it.
 
     w   wake the selected box
     s   shut the selected box down (asks first)
     m   mount the selected box's shares
     u   unmount them
-    r   look again now
+    r   have the API look again now
     q   quit
 
-There are two ways of looking. A full look, at the start and for r, tries
-each box's ssh port as well as whether it is on. A glance, every fifteen
-seconds and after waking or shutting a box down, only pings: a box is looked
-at in full again only if the ping says it has come on or gone off since its
-row was last filled in. Either way, how many of each box's shares are
-mounted is read afresh: that is a look at this machine, not at the network.
+Everything in a row comes from the API (client.py): whether the box is on,
+the address it was found at, whether its ssh port answers and how many of
+its shares are mounted. The API keeps those up to date itself, every
+fifteen seconds, and the screen finds nothing out for itself: it asks the
+API what it knows, every five seconds and after doing anything, and shows
+that, with when the API last looked. r has the API look at every box again
+at once, ssh ports and all.
 
-Looking at the boxes, waking one and shutting one down are all asked of the
-API (client.py) and wait on the network, so each runs on a thread of its own
-and hands what it found back to the screen; the screen itself never waits.
-The shares are this machine's own: m and u mount and unmount them here.
+The keys are asked of the API too. Shares are mounted and unmounted on the
+machine the API runs on, which is what the Mounted column counts.
+
+Asking the API waits on the network, so each request runs on a thread of
+its own and hands what it got back to the screen; the screen itself never
+waits.
 """
 
 from datetime import datetime
@@ -88,16 +91,16 @@ class StatusApp(App):
     #message { height: auto; min-height: 1; padding: 0 1; color: $text-muted; }
     """
 
-    def __init__(self, nas, refresh_every=15.0):
+    def __init__(self, nas, refresh_every=5.0):
         super().__init__()
         self.nas = nas
         self.refresh_every = refresh_every
-        # Whether a look or a glance is under way, and what was asked for
-        # in the meantime: None, "glance" or "look".
-        self._looking = False
+        # Whether the API is being asked, and what was wanted of it in the
+        # meantime: None, "rows" (what it knows) or "look" (to look again).
+        self._asking = False
         self._wanted = None
-        # Whether each box was on when its row was last filled in.
-        self._shown = {}
+        # What the API last said had stopped it looking at something.
+        self._problem = None
 
     def compose(self):
         yield Header()
@@ -113,73 +116,74 @@ class StatusApp(App):
         for box in self.nas.boxes:
             table.add_row(box.name, "…", box.address or "", "", "", box.mac, key=box.name)
         table.focus()
-        self.action_look()
-        # A glance that comes due while the screen is still looking is
+        self._ask()
+        # A turn that comes due while the API is still being asked is
         # dropped, not kept for later: another is never far off.
-        self.set_interval(self.refresh_every, lambda: self._glance(or_later=False))
+        self.set_interval(self.refresh_every, lambda: self._ask(or_later=False))
 
     def check_action(self, action, parameters):
         # While a question is up, only its own keys (and quitting) do anything.
         acts = ("wake", "shut_down", "mount", "unmount", "look")
         return not (action in acts and len(self.screen_stack) > 1)
 
-    # --- looking --------------------------------------------------------
+    # --- what the API knows -----------------------------------------------
 
     def action_look(self):
-        """Look at every box in full, or if busy, once that is done."""
-        if self._looking:
-            self._wanted = "look"
-            return
-        self._looking = True
-        self._look()
+        """Have the API look at every box again, and show what it finds."""
+        self._ask(look=True)
 
-    def _glance(self, or_later=True):
-        """Ping every box, and look in full at any that has changed."""
-        if self._looking:
-            if or_later and self._wanted is None:
-                self._wanted = "glance"
+    def _ask(self, look=False, or_later=True):
+        """Ask the API what it knows; or if it is being asked, once it has
+        answered."""
+        if self._asking:
+            if look:
+                self._wanted = "look"
+            elif or_later and self._wanted is None:
+                self._wanted = "rows"
             return
-        self._looking = True
-        self._look(dict(self._shown))
+        self._asking = True
+        self._fetch(look)
 
     @work(thread=True)
-    def _look(self, shown=None):
-        """A full look at every box; or, given what is shown, a glance."""
+    def _fetch(self, look):
         try:
-            if shown is None:
-                statuses = self.nas.statuses()
-            else:
-                answering = self.nas.answering()
-                changed = [box for box in self.nas.boxes
-                           if answering[box.name] != shown.get(box.name)]
-                statuses = self.nas.statuses(changed) if changed else {}
-            shares = {box.name: self.nas.shares(box) for box in self.nas.boxes}
-        except (ApiError, OSError, ValueError) as problem:  # the screen outlives a bad look
-            self.call_from_thread(self._looked, None, None, f"could not look: {problem}")
+            seen = self.nas.rows(look=look)
+        except (ApiError, OSError, ValueError) as problem:  # the screen outlives a bad answer
+            self.call_from_thread(self._fetched, None, f"could not look: {problem}")
         else:
-            self.call_from_thread(self._looked, statuses, shares, None)
+            self.call_from_thread(self._fetched, seen, None)
 
-    def _looked(self, statuses, shares, problem):
-        self._looking = False
+    def _fetched(self, seen, problem):
+        self._asking = False
         if problem is not None:
             self._say(problem)
         else:
             table = self.screen_stack[0].query_one(DataTable)
-            for name, found in shares.items():
-                count = sum(share.mounted for share in found)
-                table.update_cell(name, "mounted", f"{count} of {len(found)}" if found else "")
-            for name, status in statuses.items():
-                self._shown[name] = status.on
-                state = Text("on", style="bold green") if status.on else Text("off", style="dim")
+            for row in seen.rows:
+                name = row.box.name
+                if name not in table.rows:
+                    continue
+                state = Text("on", style="bold green") if row.on else Text("off", style="dim")
                 table.update_cell(name, "state", state)
-                table.update_cell(name, "address", status.address or "not found")
-                table.update_cell(name, "ssh", "yes" if status.ssh else ("no" if status.on else ""))
-            self.sub_title = f"as of {datetime.now():%H:%M:%S}"
+                table.update_cell(name, "address", row.address or "not found")
+                table.update_cell(name, "ssh", "yes" if row.ssh else ("no" if row.on else ""))
+                if row.shares is None:
+                    mounted = "?"
+                elif row.shares:
+                    count = sum(mounted for _, mounted in row.shares)
+                    mounted = f"{count} of {len(row.shares)}"
+                else:
+                    mounted = ""
+                table.update_cell(name, "mounted", mounted)
+            self.sub_title = f"as of {datetime.fromtimestamp(seen.as_of):%H:%M:%S}"
+            # Said when it starts and not every few seconds after: the
+            # line is also where a key's outcome is shown.
+            if seen.problem and seen.problem != self._problem:
+                self._say(seen.problem)
+            self._problem = seen.problem
         wanted, self._wanted = self._wanted, None
-        if wanted == "look":
-            self.action_look()
-        elif wanted == "glance":
-            self._glance()
+        if wanted is not None:
+            self._ask(look=wanted == "look")
 
     # --- doing ----------------------------------------------------------
 
@@ -249,15 +253,21 @@ class StatusApp(App):
         if not box.mountpoints:
             self._say(f"{box.name}: has no mountpoints in the devices file")
             return
-        self._say(f"{box.name}: {'mounting' if mount else 'unmounting'} its shares…")
+        self._say(f"{box.name}: {'mounting' if mount else 'unmounting'} its shares "
+                  f"on {self.nas.api.host}…")
         self._mount(box, mount)
 
     @work(thread=True)
     def _mount(self, box, mount):
-        outcome = self.nas.mount(box) if mount else self.nas.unmount(box)
+        try:
+            outcome = self.nas.mount(box) if mount else self.nas.unmount(box)
+        except ApiError as problem:
+            self.call_from_thread(self._done, f"{box.name}: {problem}")
+            return
         said = []
         if outcome.done:
-            said.append(f"{'mounted' if mount else 'unmounted'} {', '.join(outcome.done)}")
+            said.append(f"{'mounted' if mount else 'unmounted'} {', '.join(outcome.done)} "
+                        f"on {self.nas.api.host}")
         said += [f"{name}: {why}" for name, why in outcome.failed]
         if not said:
             said = ["its shares are mounted already" if mount else "none of its shares is mounted"]
@@ -265,4 +275,4 @@ class StatusApp(App):
 
     def _done(self, said):
         self._say(said)
-        self._glance()
+        self._ask()

@@ -7,12 +7,14 @@ that is on that network. Two things here:
   Api         asks. Looking is a plain GET. Anything that makes something
               happen is a POST signed with this machine's SSH key (auth.py).
 
-  RemoteNas   everything nas.Nas can do, for the status screen and the
-              command line, with the API doing all of it but one thing:
-              shares are mounted on the machine a command is typed on, and
-              that is done here. So a shutdown unmounts the box's shares
-              here, then asks the API, which unmounts its own machine's
-              before it logs in to the box.
+  RemoteNas   what the status screen and the command line work with. The
+              API does all of it: what is shown of each box is what the
+              API knows and keeps up to date (rows), and waking, shutting
+              down, mounting and unmounting are asked of it, the last two
+              on its own machine. One thing is done here: before a box is
+              shut down, any of its shares mounted on this machine are
+              unmounted, so that none is left pointing at a server that
+              has gone.
 
 Nothing in this file needs more than Python's own library.
 """
@@ -21,6 +23,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 
 from .auth import SigningError, sign
 from .devices import Box
@@ -34,6 +37,30 @@ ACT = 240
 
 class ApiError(Exception):
     """The API could not be asked, or would not do what it was asked."""
+
+
+@dataclass(frozen=True)
+class Row:
+    """What the API knows of one box: a row of the status screen.
+
+    Whether it is on, the address it was found at, whether its ssh port
+    answers, and each of its shares on the API's machine as (name, whether
+    it is mounted); None if the API could not look at them.
+    """
+    box: Box
+    on: bool
+    address: str | None
+    ssh: bool
+    shares: tuple | None
+
+
+@dataclass(frozen=True)
+class Rows:
+    """Every box's row, when the API last looked (seconds since 1970), and
+    what stopped it looking at something, if anything did."""
+    as_of: float
+    rows: tuple
+    problem: str | None = None
 
 
 class Api:
@@ -58,7 +85,7 @@ class Api:
             why = getattr(problem, "reason", None) or problem
             raise ApiError(f"could not reach the API at {self.base}: {why}") from None
 
-    def _ask(self, method, path, expecting, query="", body=None, timeout=LOOK):
+    def _ask(self, method, path, expecting, query="", body=None, timeout=LOOK, whole=False):
         status, said = self.send(method, self.base + path + query, body, timeout)
         try:
             answer = json.loads(said)
@@ -72,12 +99,32 @@ class Api:
             raise ApiError(f"the API at {self.base} said: {answer.get('detail', status)}")
         if not isinstance(answer.get(expecting), (dict, list)):
             raise ApiError(f"what answered at {self.base} is not the API (no {expecting})")
-        return answer[expecting]
+        return answer if whole else answer[expecting]
+
+    @staticmethod
+    def _box(box):
+        return Box(box["name"], box["mac"], box.get("address"), tuple(box.get("mountpoints", ())))
 
     def boxes(self):
-        return [
-            Box(box["name"], box["mac"], box.get("address"), tuple(box.get("mountpoints", ())))
-            for box in self._ask("GET", "/boxes", "boxes")]
+        return [self._box(box) for box in self._ask("GET", "/boxes", "boxes")]
+
+    def rows(self, look=False):
+        """What the API knows of each box, and when it last looked.
+
+        It keeps that up to date itself, so asking sends nothing to the
+        boxes; `look` has it look at them all again first.
+        """
+        answer = self._ask("GET", "/boxes", "boxes", "?look=full" if look else "", whole=True)
+        try:
+            rows = tuple(
+                Row(self._box(box), box["on"], box["local_address"], box["ssh"],
+                    None if box["shares"] is None
+                    else tuple((share["name"], share["mounted"]) for share in box["shares"]))
+                for box in answer["boxes"])
+            return Rows(float(answer["as_of"]), rows, answer.get("problem"))
+        except (KeyError, TypeError, ValueError):
+            raise ApiError(f"what answered at {self.base} is not the API, or is an "
+                           "older one that does not keep the boxes' rows") from None
 
     def _statuses(self, probe, names):
         asked = [("probe", probe)] + [("name", name) for name in names or ()]
@@ -105,8 +152,8 @@ class Api:
 
 class RemoteNas:
     def __init__(self, api, lan, slots=None):
-        """`lan` and `slots` are this machine's: used for its mounts and
-        for nothing else."""
+        """`lan` and `slots` are this machine's: used to unmount its own
+        shares of a box that is about to be shut down, and for nothing else."""
         self.api = api
         self.boxes = api.boxes()
         self.here = Nas(self.boxes, lan, slots=slots)
@@ -139,34 +186,30 @@ class RemoteNas:
 
     # --- status ---------------------------------------------------------
 
+    def rows(self, look=False):
+        return self.api.rows(look)
+
     def statuses(self, boxes=None):
         return self.api.statuses(self._names(boxes))
 
     def answering(self, boxes=None):
         return self.api.answering(self._names(boxes))
 
-    # --- shares: this machine's own ---------------------------------------
-
-    def shares(self, box):
-        return self.here.shares(box)
+    # --- shares: on the machine the API runs on ----------------------------
 
     def mount(self, box):
-        """Mount the box's shares on this machine.
-
-        Whether the box is on is asked of the API: from here its local
-        address may well not be reachable at all.
-        """
-        wanted = [share for share in self.shares(box) if not share.mounted]
-        if not wanted:
-            return Mounting()
-        try:
-            on = self.api.answering([box.name])[box.name]
-        except ApiError as problem:
-            return Mounting(failed=tuple((share.name, str(problem)) for share in wanted))
-        return self.here.mount(box, on=on)
+        """Mount the box's shares on the API's machine. Raises ApiError if
+        it could not be asked."""
+        return self._mounting("mount", box)
 
     def unmount(self, box):
-        return self.here.unmount(box)
+        return self._mounting("unmount", box)
+
+    def _mounting(self, action, box):
+        result = self.api.act(action, box.name).get(box.name, {})
+        return Mounting(
+            tuple(result.get("done", ())),
+            tuple((failure["name"], failure["why"]) for failure in result.get("failed", ())))
 
     # --- shut down ------------------------------------------------------
 

@@ -21,7 +21,9 @@ API = "http://animal/nas"
 KEY = ".ssh/id_mldsa44_ed25519"
 # This machine's private mounts file, which says where each share is mounted
 # on it (modules/nixos/cifs-shares). A slot name in the devices file is
-# looked up in it.
+# looked up in it, to unmount this machine's own shares of a box before the
+# box is shut down. (Mounting, and what the status screen shows as mounted,
+# are the API's machine's.)
 MOUNTS_FILE = ".config/nixos/mounts.env"
 
 
@@ -41,8 +43,9 @@ def _parser():
                              help="a box in the devices file (default: every box)")
     commands.add_parser(
         "status", help="watch the boxes, and wake or shut them down from there",
-        description="Show which boxes are on. Keys: w wake, s shut down, "
-                    "m mount its shares, u unmount them, r look again, q quit.")
+        description="Show what the API knows of each box. Keys: w wake, s shut down, "
+                    "m mount its shares on the API's machine, u unmount them, "
+                    "r look again, q quit.")
     return parser
 
 
@@ -75,12 +78,13 @@ def _off(nas, boxes, every, out, err):
 
 
 def open_nas(environ, lan=None, send=None):
-    """The boxes, as the API has them, and this machine's mounts of them.
+    """The boxes, as the API has them and keeps them.
 
     The API is on animal and requests are signed with this machine's key
     for logging in there, unless $NAS_API or $NAS_API_KEY says otherwise.
-    Where this machine mounts each share is in its private mounts file,
-    under the home directory unless $NAS_MOUNTS_FILE says otherwise.
+    Where this machine mounts each share (which matters only to a shutdown)
+    is in its private mounts file, under the home directory unless
+    $NAS_MOUNTS_FILE says otherwise.
     """
     home = environ.get("HOME", "")
     api = Api(environ.get("NAS_API") or API,
