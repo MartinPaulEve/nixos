@@ -16,6 +16,7 @@
     ./markdown-preview.nix
     ./mounts.nix
     ./music.nix
+    ./nas.nix
     ./obsidian.nix
     ./remmina.nix
     ./shell.nix

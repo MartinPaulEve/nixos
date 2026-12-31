@@ -705,3 +705,5 @@ vmChecks
 // import ./cifs_shares.nix { inherit flake lib; }
 # Wispr Flow, on the machines upstream builds it for (modules/nixos/wispr-flow).
 // import ./wispr_flow.nix { inherit flake lib; }
+# The NAS boxes: devices file, program and commands (home/martin/nas.nix).
+// import ./nas_boxes.nix { inherit flake lib; }
