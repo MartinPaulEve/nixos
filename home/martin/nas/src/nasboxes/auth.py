@@ -48,15 +48,25 @@ def _signed_text(method, path, timestamp, nonce):
 
 
 def _ssh_keygen(arguments, text):
+    """Run ssh-keygen with nobody for it to ask anything of.
+
+    Left to itself, it asks for the passphrase of a key that has one: on
+    the terminal if there is one, which is the status screen's, or else in
+    a window put up by the desktop. So it is given no terminal (a session
+    of its own) and told not to use the desktop's (SSH_ASKPASS_REQUIRE),
+    and a key it cannot use is simply an error.
+    """
     return subprocess.run(
-        ["ssh-keygen", *arguments], input=text, capture_output=True, check=False, timeout=30)
+        ["ssh-keygen", *arguments], input=text, capture_output=True, check=False, timeout=30,
+        start_new_session=True, env={**os.environ, "SSH_ASKPASS_REQUIRE": "never"})
 
 
 def sign(method, path, key, now=None, nonce=None):
     """What to send with a request to show that the holder of `key` sent it.
 
-    `key` is the private key's file. ssh-keygen asks the SSH agent instead if
-    it is given a public key whose private half the agent holds.
+    `key` is the private key's file, which must need no passphrase: nobody
+    is asked for one. ssh-keygen asks the SSH agent instead if it is given a
+    public key whose private half the agent holds.
     """
     key = os.fspath(key)
     if not os.path.exists(key):
@@ -70,6 +80,10 @@ def sign(method, path, key, now=None, nonce=None):
         raise SigningError(f"ssh-keygen could not be run: {problem}") from None
     if done.returncode != 0:
         said = done.stderr.decode(errors="replace").strip().splitlines()
+        if any("passphrase" in line for line in said):
+            raise SigningError(
+                f"the SSH key at {key} needs a passphrase, and requests are signed without "
+                "anybody being asked for one (see NAS_API_KEY for using another key)")
         raise SigningError(f"ssh-keygen would not sign with {key}: {said[-1] if said else '?'}")
     return {"timestamp": timestamp, "nonce": nonce, "signature": done.stdout.decode()}
 

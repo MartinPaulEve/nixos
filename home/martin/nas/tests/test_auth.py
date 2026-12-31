@@ -145,3 +145,22 @@ def test_a_post_quantum_key_signs_and_is_accepted(tmp_path, clock):
     signers.write_text(f"martin {key.with_suffix('.pub').read_text()}")
     proof = sign("POST", "/boxes/wake", key, now=clock.now)
     Verifier(signers, clock=clock).check("POST", "/boxes/wake", proof)
+
+
+def test_a_key_that_needs_a_passphrase_is_an_error_and_nobody_is_asked(tmp_path, monkeypatch):
+    locked = tmp_path / "locked"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "secret", "-f", str(locked)],
+                   check=True)
+    # Whatever a desktop would put up to ask for the passphrase: here, a
+    # stand-in that only leaves a mark that it was run.
+    asked = tmp_path / "asked"
+    askpass = tmp_path / "askpass"
+    askpass.write_text(f'#!/bin/sh\n: > "{asked}"\nexit 1\n')
+    askpass.chmod(0o755)
+    monkeypatch.setenv("SSH_ASKPASS", str(askpass))
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("SSH_ASKPASS_REQUIRE", raising=False)
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    with pytest.raises(SigningError, match="passphrase"):
+        sign("POST", "/boxes/alpha/wake", locked)
+    assert not asked.exists()
