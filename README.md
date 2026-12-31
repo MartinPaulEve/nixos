@@ -80,6 +80,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     markdown-preview.nix   inlyne config + sets it as the default Markdown opener (via xdg-mime, not xdg.mimeApps)
     mounts.nix             sshfs mounts under ~/mounts (systemd user services) + sshmount/sshumount helpers
     music.nix              Music tagging: beets (declarative config) + EasyTAG
+    nas.nix                The NAS boxes: the devices file in ~/mounts and the program behind naswake, nasoff and nasstatus
     obsidian.nix           Pinned Obsidian community plugins for the commons-docs vault
     remmina.nix            Pins Remmina's self-created autostart entry to Hidden=true
     shell.nix              Starship prompt + Atuin history
@@ -93,6 +94,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     wispr-flow.nix         Wispr Flow's login entry, menu entry and GNOME Shell extension, declared so the app does not write its own
     zotero.nix             Registers the Zotero LibreOffice extension (per-user)
     functions/             Fish functions, linked into ~/.config/fish/functions
+    nas/                   The NAS boxes program (Python, run with uv), its tests and nas_devices.json
     gnome/                 GNOME assets (monitors.xml display layout)
     ssh/                   ~/.ssh/config source and public keys (secrets stay in the Bitwarden agent)
     sublime/               Sublime User files (Jekyll front-matter override, markdown preview plugins)
@@ -110,6 +112,8 @@ tests/
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
+  nas_boxes.nix            Checks every host has the NAS devices file, program and commands (part of hosts.nix)
+  nas_test.sh              Tests for the NAS boxes program against a made-up network, and for the fish functions that run it
   qwen_functions_test.sh   Tests for the qwenload and qwenunload fish functions against a stand-in Ollama
   update_test.sh           Tests for what scripts/update.sh updates, and when it rebuilds
   update_wispr_flow_test.sh  Tests for scripts/update_wispr_flow.sh against made-up signed feeds
@@ -905,6 +909,71 @@ capabilities: Operation not permitted` and a misleading `error 2 (No such file
 or directory) opening credential file`. `tests/cifs_shares_vm.nix` (its header
 says how) boots a machine with the module beside one serving a share, and
 mounts, writes to and unmounts it as an ordinary user.
+
+## NAS boxes
+
+Three commands, on every machine and from any directory, for the NAS boxes
+on the home network. None needs root.
+
+```sh
+naswake lg      # wake the box called lg by Wake-on-LAN
+naswake         # wake all of them
+nasoff lg       # shut lg down over ssh
+nasoff          # shut all of them down
+nasstatus       # a screen showing which are on
+```
+
+`nasstatus` has a row for each box and looks again every few seconds. `w`
+wakes the selected box, `s` shuts it down (it asks first), `r` looks again
+at once and `q` quits.
+
+The boxes are listed in `home/martin/nas/nas_devices.json`, which Home
+Manager puts at `~/mounts/.nas_devices.json`, beside the credentials files
+of the shares they serve:
+
+```json
+{
+  "mac_addresses": { "lg": "00:11:22:aa:bb:cc", "sh": "00:11:22:aa:bb:dd" },
+  "ip_addresses":  { "lg": "192.168.1.20" }
+}
+```
+
+`mac_addresses` names each box and gives what its wake-up packet is made
+from. `ip_addresses` gives a box's address on the local network, which is
+where it is looked for and logged in to. A box left out of it is found by its
+MAC address instead: the program looks the address up in the kernel's
+neighbour table, after sending one packet to every address on the network if
+the box is not in it yet. A Tailscale address is refused there, since the
+point is to reach the boxes without Tailscale. The copy in `~/mounts` cannot
+be edited, like anything Home Manager places: change the file in the
+repository and rebuild.
+
+A box counts as on when it answers at its local address: on the ssh port,
+or failing that to a ping. Waking one is a UDP broadcast on each local network
+this machine is on, so it works only from the same network as the boxes, as
+finding a box by its MAC address does.
+
+Shutting a box down is an ssh login that runs `poweroff`. The program runs
+`ssh <name>`, so the user and the key are whatever `home/martin/ssh/config`
+says for a host of that name (there are entries for `lg` and `sh`; a box
+without one gets ssh's defaults), with the address replaced by the local one.
+The box's host key is remembered under its name, accepted the first time and
+checked from then on. The login has to be root or else allowed to run
+`sudo poweroff` without a password, because nothing here can type one; if
+sudo asks, the shutdown fails and says so. A box that is already off is left
+alone, which is not an error.
+
+The commands are fish functions (`home/martin/functions/naswake.fish`,
+`nasoff.fish`, `nasstatus.fish`) that run a Python program,
+`home/martin/nas`, with uv. Home Manager links the program to
+`~/.local/share/nasboxes`; that copy is read-only, so uv keeps its virtualenv
+in `~/.cache/nasboxes`. The first run on a machine fetches Textual, which the
+status screen is built on, and so needs the network; later runs do not.
+
+`tests/nas_test.sh` runs the program's tests and then the three functions.
+The tests replace the network with a made-up one
+(`home/martin/nas/tests/fakelan.py`) whose boxes a wake-up packet turns on
+and a shutdown turns off, so they wake and shut down nothing real.
 
 ## Rebuilding
 
