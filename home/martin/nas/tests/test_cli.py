@@ -138,9 +138,6 @@ def test_with_no_command_the_usage_is_shown(nas):
     assert "wake" in err and "off" in err and "status" in err
 
 
-# --- what the commands are given to work with -------------------------------
-
-
 def home_with(tmp_path, devices, mounts_env=None):
     home = tmp_path / "home"
     (home / "mounts").mkdir(parents=True)
@@ -153,6 +150,21 @@ def home_with(tmp_path, devices, mounts_env=None):
 
 DEVICES_WITH_A_SLOT = (
     '{"mac_addresses": {"alpha": "02:00:00:00:00:0a"}, "mountpoints": {"alpha": ["films"]}}')
+
+
+def test_off_says_which_shares_it_unmounted_first(lan, tmp_path):
+    lan.on("alpha")
+    lan.fstab = {"/mnt/films": "alpha"}
+    lan.mounted = {"/mnt/films"}
+    environ = home_with(tmp_path, DEVICES_WITH_A_SLOT, "FILMS_MOUNTPOINT=/mnt/films\n")
+    out, err = io.StringIO(), io.StringIO()
+    status = main(["off", "alpha"], lan=lan, out=out, err=err, environ=environ)
+    assert status == 0
+    assert lan.mounted == set() and not lan.box("alpha").on
+    assert "unmounted films" in out.getvalue()
+
+
+# --- what the commands are given to work with -------------------------------
 
 
 def test_slot_names_are_looked_up_in_the_private_mounts_file(lan, tmp_path):

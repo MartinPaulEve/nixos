@@ -119,6 +119,9 @@ class FakeLan:
     # and what a share's server says to a mount it will not allow.
     fstab: dict = field(default_factory=dict)
     mounted: set = field(default_factory=set)
+    # Shares that were still mounted when their box went off: left pointing
+    # at a server that is no longer there.
+    left_hanging: set = field(default_factory=set)
     busy: set = field(default_factory=set)
     refuses: dict = field(default_factory=dict)
 
@@ -345,6 +348,8 @@ class FakeLan:
         if powered_off.exists():
             powered_off.unlink()
             box.on = False
+            self.left_hanging |= {
+                path for path in self.mounted if self.boxes[self.fstab[path]] is box}
             if box.drops_connection:
                 return SimpleNamespace(
                     returncode=255, stdout=done.stdout,

@@ -962,7 +962,9 @@ instead, for a mount that is not one of those. Each share is mounted with
 `mount <mountpoint>` and so has to be in `/etc/fstab` with the `user` option,
 as the CIFS shares are. The Mounted column says how many of a box's shares
 are mounted; nothing is mounted from a box that is not on, and `u` works
-whether it is on or not.
+whether it is on or not. Shutting a box down, from the screen or with
+`nasoff`, unmounts its shares first, so that none is left pointing at a
+server that has gone; if one will not unmount, the box is left on.
 
 A box counts as on when it answers at its local address: on the ssh port,
 or failing that to a ping. Waking one is a UDP broadcast on each local network

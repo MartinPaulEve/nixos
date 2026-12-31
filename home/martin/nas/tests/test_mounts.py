@@ -145,3 +145,36 @@ def test_a_share_in_use_stays_mounted_and_says_why(nas, lan):
     assert outcome.done == ("music",)
     assert outcome.failed[0][0] == "films"
     assert "busy" in outcome.failed[0][1]
+
+
+# --- shutting a box down unmounts its shares first --------------------------
+
+
+def test_shutting_a_box_down_unmounts_its_shares_before_it_goes_off(nas, lan):
+    lan.on("alpha", "beta")
+    lan.mounted = {FILMS, MUSIC, PHOTOS}
+    outcome = nas.shut_down(box(nas, "alpha"))
+    assert outcome.result == "shutting-down"
+    assert outcome.unmounted == ("films", "music")
+    assert not lan.box("alpha").on
+    assert lan.mounted == {PHOTOS}
+    assert lan.left_hanging == set()
+
+
+def test_a_box_with_nothing_mounted_is_shut_down_as_before(nas, lan):
+    lan.on("alpha")
+    outcome = nas.shut_down(box(nas, "alpha"))
+    assert outcome.result == "shutting-down"
+    assert outcome.unmounted == ()
+    assert not lan.box("alpha").on
+
+
+def test_a_box_whose_share_will_not_unmount_is_left_on(nas, lan):
+    lan.on("alpha")
+    lan.mounted = {FILMS, MUSIC}
+    lan.busy = {FILMS}
+    outcome = nas.shut_down(box(nas, "alpha"))
+    assert outcome.result == "failed"
+    assert "films" in outcome.detail and "busy" in outcome.detail
+    assert lan.box("alpha").on
+    assert lan.left_hanging == set()

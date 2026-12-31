@@ -56,6 +56,8 @@ def _off(nas, boxes, out, err):
     failed = False
     for box in boxes:
         outcome = nas.shut_down(box)
+        if outcome.unmounted:
+            print(f"{box.name}: unmounted {', '.join(outcome.unmounted)}", file=out)
         if outcome.result == "shutting-down":
             print(f"{box.name}: shutting down", file=out)
         elif outcome.result == "already-off":

@@ -67,9 +67,13 @@ class Mounting:
 
 @dataclass(frozen=True)
 class Outcome:
-    """How a shutdown went: "shutting-down", "already-off" or "failed"."""
+    """How a shutdown went: "shutting-down", "already-off" or "failed".
+
+    With it, why it failed, and the shares that were unmounted first.
+    """
     result: str
     detail: str = ""
+    unmounted: tuple = ()
 
 
 def magic_packet(mac):
@@ -283,10 +287,22 @@ class Nas:
     # --- shut down ------------------------------------------------------
 
     def shut_down(self, box):
-        """Log in to the box at its local address and shut it down."""
+        """Log in to the box at its local address and shut it down.
+
+        Its shares are unmounted from this machine first: one left mounted
+        would go on pointing at a server that is no longer there, and hold
+        up whatever next looks at it. If one will not unmount, the box is
+        left on.
+        """
         status = self.statuses([box])[box.name]
         if not status.on:
             return Outcome("already-off")
+        unmounting = self.unmount(box)
+        if unmounting.failed:
+            stuck = "; ".join(f"{name}: {why}" for name, why in unmounting.failed)
+            return Outcome(
+                "failed", f"left on, as its shares would not unmount ({stuck})",
+                unmounting.done)
         done = self.lan.run([
             "ssh",
             # Nothing here can answer a question, so none may be asked.
@@ -313,6 +329,8 @@ class Nas:
         # 255 is ssh's own status, for a connection that ended without the
         # command's: here, by the box going down.
         if REACHED in done.stdout and done.returncode in (0, 255):
-            return Outcome("shutting-down")
+            return Outcome("shutting-down", unmounted=unmounting.done)
         said = [line.strip() for line in done.stderr.splitlines() if line.strip()]
-        return Outcome("failed", said[-1] if said else f"ssh ended with status {done.returncode}")
+        return Outcome(
+            "failed", said[-1] if said else f"ssh ended with status {done.returncode}",
+            unmounting.done)

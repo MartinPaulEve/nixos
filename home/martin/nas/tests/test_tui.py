@@ -357,6 +357,22 @@ async def test_m_and_u_for_a_box_with_no_shares_say_so(lan):
         assert "gamma" in message(app) and "no mountpoints" in message(app)
 
 
+async def test_shutting_a_box_down_from_the_screen_unmounts_its_shares_first(lan):
+    lan.on("alpha")
+    lan.mounted = {FILMS, MUSIC}
+    app = app_with_shares(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("s")
+        await settle(app, pilot)
+        await pilot.press("y")
+        await settle(app, pilot)
+        assert lan.mounted == set() and lan.left_hanging == set()
+        assert not lan.box("alpha").on
+        assert mounted(app, "alpha") == "0 of 2"
+        assert "unmounted films, music" in message(app) and "shutting down" in message(app)
+
+
 async def test_what_is_mounted_is_kept_up_to_date_without_a_key_being_pressed(lan):
     lan.on("alpha")
     app = app_with_shares(lan, refresh_every=0.1)

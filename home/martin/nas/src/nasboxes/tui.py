@@ -225,12 +225,14 @@ class StatusApp(App):
     def _shut_down(self, box):
         outcome = self.nas.shut_down(box)
         if outcome.result == "shutting-down":
-            said = f"{box.name}: shutting down"
+            said = "shutting down"
         elif outcome.result == "already-off":
-            said = f"{box.name}: already off"
+            said = "already off"
         else:
-            said = f"{box.name}: could not be shut down: {outcome.detail}"
-        self.call_from_thread(self._done, said)
+            said = f"could not be shut down: {outcome.detail}"
+        if outcome.unmounted:
+            said = f"unmounted {', '.join(outcome.unmounted)}; {said}"
+        self.call_from_thread(self._done, f"{box.name}: {said}")
 
     def action_mount(self):
         self._mounting(mount=True)
