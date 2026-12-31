@@ -179,6 +179,7 @@ pkgs.testers.runNixOSTest {
     in
     ''
       import json
+      import time
 
       def as_known(command):
           return "NAS_API=${api} NAS_API_KEY=/root/known " + command
@@ -209,6 +210,29 @@ pkgs.testers.runNixOSTest {
           tailnet.wait_until_succeeds(
               "curl --fail --silent --max-time 20 ${api}/boxes/status | grep -q '\"ssh\":true'", timeout=60)
           assert get("/boxes/status?probe=ping")["statuses"] == {"attic": {"on": True}}
+
+      def row():
+          return get("/boxes")["boxes"][0]
+
+      def wait_for_row(holds, what):
+          # Only asked what it knows, never to look: it has to notice.
+          for _ in range(60):
+              if holds(row()):
+                  return
+              time.sleep(1)
+          raise Exception(f"the API never noticed that {what}: {row()}")
+
+      with subtest("the API keeps what the status screen shows of the box, without being asked to look"):
+          wait_for_row(lambda seen: seen["on"] and seen["ssh"], "the box is on and its ssh port answers")
+          assert row()["local_address"] is not None
+          assert row()["shares"] == [{"name": "scratch", "known": True, "mounted": False}]
+          first = get("/boxes")["as_of"]
+          for _ in range(60):
+              if get("/boxes")["as_of"] > first:
+                  break
+              time.sleep(1)
+          else:
+              raise Exception("the API has not looked at the boxes again in a minute")
 
       with subtest("a machine on any other network gets no answer"):
           stranger.wait_for_unit("network.target")
@@ -258,6 +282,13 @@ pkgs.testers.runNixOSTest {
           server.succeed("mountpoint -q ${scratch}")
           assert get("/boxes/shares")["shares"] == {
               "attic": [{"name": "scratch", "known": True, "mounted": True}]}
+          assert row()["shares"] == [{"name": "scratch", "known": True, "mounted": True}]
+
+      with subtest("a share mounted behind the API's back shows within its next few looks"):
+          server.succeed("su martin -c 'umount ${scratch}'")
+          wait_for_row(lambda seen: not seen["shares"][0]["mounted"], "the share was unmounted by hand")
+          server.succeed("su martin -c 'mount ${scratch}'")
+          wait_for_row(lambda seen: seen["shares"][0]["mounted"], "the share was mounted by hand")
 
       with subtest("and unmounted"):
           result = json.loads(tailnet.succeed(as_known("nas-act unmount")))
@@ -297,6 +328,8 @@ pkgs.testers.runNixOSTest {
               timeout=60)
           said = tailnet.succeed(as_known("nas off"))
           assert "attic: already off" in said, said
+          wait_for_row(lambda seen: not seen["on"] and not seen["ssh"], "the box has gone off")
+          assert row()["shares"] == [{"name": "scratch", "known": True, "mounted": False}]
 
       with subtest("another container is served as soon as it starts, from its labels alone"):
           server.succeed("${hello} | docker load --quiet")
