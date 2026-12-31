@@ -85,6 +85,8 @@ class FakeBox:
     heard: bool = False
     # Off, but still in the neighbour table from when it was on.
     lingers: bool = False
+    # Whether a login has handed it the use of this machine's ssh agent.
+    handed_agent: bool = False
 
 
 def _magic(mac):
@@ -101,6 +103,9 @@ class FakeLan:
     wire: list = field(default_factory=list)
     # Set, the kernel refuses to send anything at all, and says this.
     unreachable: str = ""
+    # The hosts ~/.ssh/config says to forward the ssh agent to, as it does
+    # for some of the real boxes' names.
+    config_forwards_agent: set = field(default_factory=set)
 
     # --- what the tests ask of it -------------------------------------
 
@@ -195,6 +200,11 @@ class FakeLan:
         box.heard = True
         if box.ssh != "open":
             return failed(f"connect to host {address} port 22: Connection refused")
+        # Whatever answers at the address gets the agent, before any login,
+        # unless the command line overrules the configuration.
+        forward = options.get("forwardagent", "yes" if host in self.config_forwards_agent else "no")
+        if forward != "no":
+            box.handed_agent = True
         if box.login == "denied":
             return SimpleNamespace(
                 returncode=255, stdout="",

@@ -958,7 +958,8 @@ Shutting a box down is an ssh login that runs `poweroff`. The program runs
 says for a host of that name (there are entries for `lg` and `sh`; a box
 without one gets ssh's defaults), with the address replaced by the local one.
 The box's host key is remembered under its name, accepted the first time and
-checked from then on. The login has to be root or else allowed to run
+checked from then on. The ssh agent is not forwarded to the box, whatever
+that entry says: a shutdown has no use for it. The login has to be root or else allowed to run
 `sudo poweroff` without a password, because nothing here can type one; if
 sudo asks, the shutdown fails and says so. A box that is already off is left
 alone, which is not an error.

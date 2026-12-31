@@ -193,6 +193,12 @@ class Nas:
             # checked from then on.
             "-o", f"HostKeyAlias={box.name}",
             "-o", "StrictHostKeyChecking=accept-new",
+            # ~/.ssh/config forwards the ssh agent to some of these names,
+            # which is for logging in by hand. Powering a box off needs no
+            # agent on it, and this login goes to whatever answers at an
+            # address on the local network, so nothing is forwarded.
+            "-o", "ForwardAgent=no",
+            "-o", "ClearAllForwardings=yes",
             box.name,
             SHUTDOWN,
         ], timeout=60)

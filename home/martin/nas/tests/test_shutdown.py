@@ -61,6 +61,16 @@ def test_a_box_that_is_on_but_refuses_ssh_is_a_failure(lan):
     assert lan.box("alpha").on
 
 
+def test_the_ssh_agent_is_not_handed_to_the_box(lan):
+    # ~/.ssh/config forwards the agent to some of the boxes' names, for
+    # logging in by hand. A shutdown has no use for it, and goes to
+    # whatever answers at an address on the local network.
+    lan.config_forwards_agent = {"alpha"}
+    lan.on("alpha")
+    assert shut_down(lan, "alpha").result == "shutting-down"
+    assert not lan.box("alpha").handed_agent
+
+
 def test_a_box_with_no_address_in_the_file_is_reached_by_its_mac(lan):
     lan.on("gamma")
     assert shut_down(lan, "gamma", addresses=False).result == "shutting-down"
