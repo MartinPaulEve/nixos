@@ -145,6 +145,9 @@ class Nas:
         self.lan = lan
         self.slots = dict(slots or {})
         self._searched_at = None
+        # Where each box without an address in the devices file was last
+        # found, by name.
+        self._last_found = {}
 
     # --- wake -----------------------------------------------------------
 
@@ -164,36 +167,74 @@ class Nas:
 
     # --- status ---------------------------------------------------------
 
-    def statuses(self, boxes=None):
-        """Whether each box is on, by name."""
+    def statuses(self, boxes=None, search_every=None):
+        """Whether each box is on, by name.
+
+        `search_every` is how long to leave between two searches of the
+        network for boxes without an address (SEARCH_EVERY if not given):
+        longer, for whoever looks all the time.
+        """
         boxes = self.boxes if boxes is None else list(boxes)
-        candidates = self._candidates(boxes)
+        candidates, recalled = self._candidates(boxes, search_every)
         with ThreadPoolExecutor(max_workers=max(len(boxes), 1)) as pool:
             found = pool.map(lambda box: self._look_at(candidates[box.name]), boxes)
-            return {box.name: status for box, status in zip(boxes, found)}
+            statuses = {box.name: status for box, status in zip(boxes, found)}
+        answered = {box.name: statuses[box.name].address for box in boxes if statuses[box.name].on}
+        for name in self._settle(boxes, answered, recalled):
+            statuses[name] = Status(on=False)
+        return statuses
 
-    def answering(self, boxes=None):
+    def answering(self, boxes=None, search_every=None):
         """Whether each box answers a ping, by name.
 
         The light way of telling whether a box is on, for asking often: its
         ssh port is left alone.
         """
         boxes = self.boxes if boxes is None else list(boxes)
-        candidates = self._candidates(boxes)
-        with ThreadPoolExecutor(max_workers=max(len(boxes), 1)) as pool:
-            found = pool.map(
-                lambda box: any(self.lan.ping(address) for address in candidates[box.name]),
-                boxes)
-            return {box.name: answers for box, answers in zip(boxes, found)}
+        candidates, recalled = self._candidates(boxes, search_every)
 
-    def _candidates(self, boxes):
+        def answers_at(box):
+            return next((address for address in candidates[box.name]
+                         if self.lan.ping(address)), None)
+
+        with ThreadPoolExecutor(max_workers=max(len(boxes), 1)) as pool:
+            found = dict(zip((box.name for box in boxes), pool.map(answers_at, boxes)))
+        answered = {name: address for name, address in found.items() if address is not None}
+        mistaken = self._settle(boxes, answered, recalled)
+        return {box.name: box.name in answered and box.name not in mistaken for box in boxes}
+
+    def _settle(self, boxes, answered, recalled):
+        """Remember where each box without a listed address answered; gives
+        back the names of those that did not, whatever answered for them.
+
+        An address a box was last found at may have been given to something
+        else since. Whatever answers there is in the neighbour table by now,
+        under its own MAC address: if that is not the box's, the box is not
+        there, and the address is forgotten.
+        """
+        table = self.lan.neighbours_json() if recalled & set(answered) else "[]"
+        mistaken = set()
+        for box in boxes:
+            if box.address is not None or box.name not in answered:
+                continue
+            if box.name in recalled and answered[box.name] not in addresses_of(box.mac, table):
+                mistaken.add(box.name)
+                self._last_found.pop(box.name, None)
+            else:
+                self._last_found[box.name] = answered[box.name]
+        return mistaken
+
+    def _candidates(self, boxes, search_every=None):
         """For each box, the local addresses it might be at.
 
         The one the devices file gives, if it gives one. Otherwise whatever
         the neighbour table has against its MAC address, after sending a
         packet to every address on the local networks if it has nothing:
         the table only knows the machines this one has talked to, and one
-        packet each is enough to make it ask after them all.
+        packet each is enough to make it ask after them all. Failing that
+        too, the address the box was last found at: a box mostly comes back
+        where it was, and trying there costs one packet where a search of
+        the network costs hundreds.
         """
         unlisted = [box for box in boxes if box.address is None]
 
@@ -202,15 +243,21 @@ class Nas:
             return {box.name: addresses_of(box.mac, table) for box in unlisted}
 
         candidates = found()
-        if any(not addresses for addresses in candidates.values()) and self._search_due():
+        if any(not addresses for addresses in candidates.values()) \
+                and self._search_due(SEARCH_EVERY if search_every is None else search_every):
             self._search()
             candidates = found()
+        recalled = set()
+        for box in unlisted:
+            if not candidates[box.name] and box.name in self._last_found:
+                candidates[box.name] = [self._last_found[box.name]]
+                recalled.add(box.name)
         candidates.update({box.name: [box.address] for box in boxes if box.address})
-        return candidates
+        return candidates, recalled
 
-    def _search_due(self):
+    def _search_due(self, every):
         return (self._searched_at is None
-                or self.lan.monotonic() - self._searched_at >= SEARCH_EVERY)
+                or self.lan.monotonic() - self._searched_at >= every)
 
     def _search(self):
         self._searched_at = self.lan.monotonic()

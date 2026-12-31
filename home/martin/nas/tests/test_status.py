@@ -94,6 +94,123 @@ def test_a_box_already_in_the_neighbour_table_is_found_without_a_search(lan):
     assert nas.statuses()["beta"] == Status(on=True, address="192.168.7.11", ssh=True)
 
 
+# --- a box found by its MAC address, looked for again ----------------------
+
+
+def found_then_forgotten(lan, name="beta"):
+    """A box that was found by a search, went off, and has come on again at
+    the same address before another search is due: the neighbour table no
+    longer has it."""
+    nas = Nas(listed(addresses=False), lan)
+    lan.on(name)
+    assert nas.statuses()[name].on
+    lan.box(name).on = False
+    assert not nas.statuses()[name].on
+    lan.box(name).heard = False
+    lan.on(name)
+    return nas
+
+
+def test_a_box_is_tried_where_it_was_last_found_without_searching_the_network(lan):
+    nas = found_then_forgotten(lan)
+    sent = len(lan.wire)
+    assert nas.statuses()["beta"] == Status(on=True, address="192.168.7.11", ssh=True)
+    assert len(lan.wire) == sent
+
+
+def test_a_ping_is_tried_where_the_box_was_last_found_too(lan):
+    nas = found_then_forgotten(lan)
+    sent = len(lan.wire)
+    assert nas.answering()["beta"] is True
+    assert len(lan.wire) == sent
+
+
+def test_a_box_found_by_ping_alone_is_remembered_as_well(lan):
+    nas = Nas(listed(addresses=False), lan)
+    lan.on("beta")
+    assert nas.answering()["beta"] is True
+    lan.box("beta").on = False
+    nas.answering()
+    lan.box("beta").heard = False
+    lan.on("beta")
+    assert nas.answering()["beta"] is True
+
+
+def test_a_box_that_has_gone_off_keeps_the_address_it_was_last_found_at(lan):
+    nas = Nas(listed(addresses=False), lan)
+    lan.on("beta")
+    nas.statuses()
+    lan.box("beta").on = False
+    assert nas.statuses()["beta"] == Status(on=False, address="192.168.7.11", ssh=False)
+    # One that has never been found has none.
+    assert nas.statuses()["alpha"] == Status(on=False, address=None, ssh=False)
+
+
+def given_away(lan):
+    """beta was found, and has gone off; the address it had has since been
+    given to something else, which is on."""
+    nas = Nas(listed(addresses=False), lan)
+    lan.on("beta")
+    assert nas.statuses()["beta"].on
+    lan.box("beta").on = False
+    lan.box("beta").address = "192.168.7.99"
+    lan.box("alpha").address = "192.168.7.11"
+    # This machine has talked to it there, so it is in the neighbour table.
+    lan.on("alpha").box("alpha").heard = True
+    return nas
+
+
+def test_something_else_where_a_box_was_last_found_is_not_the_box(lan):
+    nas = given_away(lan)
+    found = nas.statuses()
+    assert not found["beta"].on and not found["beta"].ssh
+    assert found["alpha"] == Status(on=True, address="192.168.7.11", ssh=True)
+    # Nor is the box said to be at that address any more.
+    assert nas.statuses()["beta"].address is None
+
+
+def test_something_else_where_a_box_was_last_found_does_not_answer_a_ping_for_it(lan):
+    nas = given_away(lan)
+    assert nas.answering() == {"alpha": True, "beta": False, "gamma": False}
+
+
+def test_the_box_is_found_again_where_it_has_moved_to_at_the_next_search(lan):
+    nas = given_away(lan)
+    nas.statuses()
+    lan.on("beta")
+    lan.advance(120)
+    assert nas.statuses()["beta"] == Status(on=True, address="192.168.7.99", ssh=True)
+
+
+# --- how often the network is searched -------------------------------------
+
+
+def test_whoever_looks_often_can_have_the_network_searched_seldom(lan):
+    nas = Nas(listed(addresses=False), lan)
+    nas.answering(search_every=300)
+    after_first = len(lan.wire)
+    assert after_first > 0
+    for _ in range(4):
+        lan.advance(60)
+        nas.answering(search_every=300)
+        nas.statuses(search_every=300)
+    assert len(lan.wire) == after_first
+    lan.advance(120)
+    lan.on("beta")
+    assert nas.answering(search_every=300)["beta"] is True
+    assert len(lan.wire) > after_first
+
+
+def test_someone_asking_has_the_network_searched_sooner_than_that(lan):
+    nas = Nas(listed(addresses=False), lan)
+    nas.answering(search_every=300)
+    after_first = len(lan.wire)
+    lan.advance(60)
+    lan.on("beta")
+    assert nas.statuses()["beta"].on
+    assert len(lan.wire) > after_first
+
+
 # --- the lighter look: does it answer a ping ------------------------------
 
 

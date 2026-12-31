@@ -9,15 +9,23 @@ each request. This keeps the last answer and brings it up to date on its own:
     only if the ping says the box has come on or gone off since it was
     last looked at in full: nothing knocks on a port four times a minute
     to learn what it already knows. What is mounted is read afresh each
-    time, which costs nothing;
+    time, which costs nothing. A box with no address in the devices file
+    is looked for where the neighbour table or its last finding has it,
+    and the whole network is searched for it only every few minutes:
+    hundreds of packets, which is too many to send four times a minute
+    for as long as a box is off;
   - at once, the next time it is asked, after something has been done (a
     wake, a shutdown, a mount) that will have changed the answer;
-  - in full, when asked to.
+  - in full, when asked to, searching the network if it has not just been.
 """
 
 import threading
 import time
 from dataclasses import dataclass
+
+# How long this leaves between two searches of the network, in seconds, when
+# it is looking of its own accord. (Asked to look, it is nas.SEARCH_EVERY.)
+SEARCH_SELDOM = 300.0
 
 
 @dataclass(frozen=True)
@@ -46,9 +54,9 @@ class Watch:
     def seen(self, look=False):
         """What is known of the boxes; `look` says to look in full first."""
         if look or self._seen is None:
-            self._look(full=True, asked_at=self.clock())
+            self._look(full=True, asked_at=self.clock(), asked=True)
         elif self._stale:
-            self._look(full=False, asked_at=self.clock())
+            self._look(full=False, asked_at=self.clock(), asked=True)
         return self._seen
 
     def touched(self):
@@ -77,7 +85,9 @@ class Watch:
             if self._stop.wait(self.every):
                 return
 
-    def _look(self, full, asked_at):
+    def _look(self, full, asked_at, asked=False):
+        # Looking of its own accord, it searches the network seldom.
+        search_every = None if asked else SEARCH_SELDOM
         with self._looking:
             before = self._seen
             # Someone else looked while this waited its turn: that will do,
@@ -87,14 +97,15 @@ class Watch:
             self._stale = False
             boxes = self.nas.boxes
             if full or before is None:
-                statuses = self.nas.statuses(boxes)
+                statuses = self.nas.statuses(boxes, search_every=search_every)
             else:
-                answering = self.nas.answering(boxes)
+                answering = self.nas.answering(boxes, search_every=search_every)
                 changed = [box for box in boxes
                            if box.name not in before.statuses
                            or answering[box.name] != before.statuses[box.name].on]
                 statuses = {**before.statuses,
-                            **(self.nas.statuses(changed) if changed else {})}
+                            **(self.nas.statuses(changed, search_every=search_every)
+                               if changed else {})}
             try:
                 shares, problem = self.nas.shares_of(boxes), None
             except OSError as failure:

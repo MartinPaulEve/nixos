@@ -212,6 +212,38 @@ def test_only_a_box_that_has_come_on_or_gone_off_has_its_ssh_port_tried(running,
     assert lan.box("alpha").ssh_connections == tried
 
 
+def test_left_running_it_searches_the_network_for_a_box_only_now_and_then(lan, api_keys):
+    nas = Nas([Box(name, MACS[name]) for name in EVERY], lan)
+    with TestClient(create_app(nas, Verifier(api_keys.signers), refresh_every=0.05)) as running:
+        rows(running)
+        searched = len(lan.wire)
+        assert searched > 0
+        # A minute goes by, and it looks several times more.
+        lan.advance(60)
+        for _ in range(3):
+            last = running.get("/boxes").json()["as_of"]
+            assert eventually(lambda last=last: running.get("/boxes").json()["as_of"] > last)
+        assert len(lan.wire) == searched
+        # Asked to look, it searches there and then.
+        lan.on("beta")
+        assert rows(running, look="full")["beta"]["on"] is True
+        assert len(lan.wire) > searched
+
+
+def test_left_running_it_notices_a_box_coming_back_on_where_it_was_last_found(lan, api_keys):
+    nas = Nas([Box(name, MACS[name]) for name in EVERY], lan)
+    lan.on("beta")
+    with TestClient(create_app(nas, Verifier(api_keys.signers), refresh_every=0.05)) as running:
+        assert eventually(lambda: rows(running)["beta"]["on"])
+        lan.box("beta").on = False
+        assert eventually(lambda: not rows(running)["beta"]["on"])
+        assert rows(running)["beta"]["local_address"] == ADDRESSES["beta"]
+        # It comes on again, with no search of the network due for a while.
+        lan.box("beta").heard = False
+        lan.on("beta")
+        assert eventually(lambda: rows(running)["beta"]["on"])
+
+
 def test_what_an_action_changed_shows_the_next_time_it_is_asked(act, api, lan):
     lan.on("alpha")
     assert rows(api)["alpha"]["shares"][0]["mounted"] is False
