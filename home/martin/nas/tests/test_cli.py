@@ -1,7 +1,7 @@
 import io
 
 import pytest
-from nasboxes.cli import main
+from nasboxes.cli import main, open_nas
 
 EVERY = ("alpha", "beta", "gamma")
 
@@ -136,3 +136,43 @@ def test_with_no_command_the_usage_is_shown(nas):
     status, _, err = nas()
     assert status == 2
     assert "wake" in err and "off" in err and "status" in err
+
+
+# --- what the commands are given to work with -------------------------------
+
+
+def home_with(tmp_path, devices, mounts_env=None):
+    home = tmp_path / "home"
+    (home / "mounts").mkdir(parents=True)
+    (home / "mounts" / ".nas_devices.json").write_text(devices)
+    if mounts_env is not None:
+        (home / ".config" / "nixos").mkdir(parents=True)
+        (home / ".config" / "nixos" / "mounts.env").write_text(mounts_env)
+    return {"HOME": str(home)}
+
+
+DEVICES_WITH_A_SLOT = (
+    '{"mac_addresses": {"alpha": "02:00:00:00:00:0a"}, "mountpoints": {"alpha": ["films"]}}')
+
+
+def test_slot_names_are_looked_up_in_the_private_mounts_file(lan, tmp_path):
+    environ = home_with(tmp_path, DEVICES_WITH_A_SLOT,
+                        "FILMS_MOUNTPOINT=/home/martin/mounts/shares/films\n")
+    nas = open_nas(environ, lan)
+    assert [share.path for share in nas.shares(nas.boxes[0])] == [
+        "/home/martin/mounts/shares/films"]
+
+
+def test_a_machine_without_the_private_mounts_file_still_has_its_boxes(lan, tmp_path):
+    nas = open_nas(home_with(tmp_path, DEVICES_WITH_A_SLOT), lan)
+    assert [box.name for box in nas.boxes] == ["alpha"]
+    assert [share.path for share in nas.shares(nas.boxes[0])] == [None]
+
+
+def test_the_private_mounts_file_can_be_somewhere_else(lan, tmp_path):
+    environ = home_with(tmp_path, DEVICES_WITH_A_SLOT)
+    elsewhere = tmp_path / "elsewhere.env"
+    elsewhere.write_text("FILMS_MOUNTPOINT=/mnt/films\n")
+    environ["NAS_MOUNTS_FILE"] = str(elsewhere)
+    nas = open_nas(environ, lan)
+    assert [share.path for share in nas.shares(nas.boxes[0])] == ["/mnt/films"]

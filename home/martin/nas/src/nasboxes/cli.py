@@ -7,12 +7,16 @@ import argparse
 import os
 import sys
 
-from .devices import DevicesError, UnknownBox, choose, load
+from .devices import DevicesError, UnknownBox, choose, load, load_slots
 from .lan import Lan
 from .nas import Nas, WakeError
 
 # Beside the credentials files of the shares the boxes serve.
 DEVICES_FILE = "mounts/.nas_devices.json"
+# The machine's private mounts file, which says where each share is mounted
+# (modules/nixos/cifs-shares). A slot name in the devices file is looked up
+# in it.
+MOUNTS_FILE = ".config/nixos/mounts.env"
 
 
 def _parser():
@@ -30,7 +34,8 @@ def _parser():
                              help="a box in the devices file (default: every box)")
     commands.add_parser(
         "status", help="watch the boxes, and wake or shut them down from there",
-        description="Show which boxes are on. Keys: w wake, s shut down, r look again, q quit.")
+        description="Show which boxes are on. Keys: w wake, s shut down, "
+                    "m mount its shares, u unmount them, r look again, q quit.")
     return parser
 
 
@@ -61,6 +66,18 @@ def _off(nas, boxes, out, err):
     return 1 if failed else 0
 
 
+def open_nas(environ, lan=None):
+    """The boxes this machine knows of, from its devices and mounts files.
+
+    Both are under the home directory unless $NAS_DEVICES_FILE or
+    $NAS_MOUNTS_FILE says otherwise.
+    """
+    home = environ.get("HOME", "")
+    devices = environ.get("NAS_DEVICES_FILE") or os.path.join(home, DEVICES_FILE)
+    mounts = environ.get("NAS_MOUNTS_FILE") or os.path.join(home, MOUNTS_FILE)
+    return Nas(load(devices), lan if lan is not None else Lan(), slots=load_slots(mounts))
+
+
 def main(argv=None, lan=None, out=None, err=None, environ=None):
     """Run one command; gives back the exit status.
 
@@ -80,15 +97,13 @@ def main(argv=None, lan=None, out=None, err=None, environ=None):
         print(parser.format_help().strip(), file=err)
         return 2
 
-    path = environ.get("NAS_DEVICES_FILE") or os.path.join(environ.get("HOME", ""), DEVICES_FILE)
     try:
-        boxes = load(path)
-        chosen = choose(boxes, getattr(arguments, "names", []))
+        nas = open_nas(environ, lan)
+        chosen = choose(nas.boxes, getattr(arguments, "names", []))
     except (DevicesError, UnknownBox) as problem:
         print(f"nas: {problem}", file=err)
         return 2
 
-    nas = Nas(boxes, lan if lan is not None else Lan())
     if arguments.command == "wake":
         return _wake(nas, chosen, out, err)
     if arguments.command == "off":

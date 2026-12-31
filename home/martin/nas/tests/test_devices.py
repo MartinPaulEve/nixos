@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from nasboxes.devices import Box, DevicesError, UnknownBox, choose, load
+from nasboxes.devices import Box, DevicesError, UnknownBox, choose, load, load_slots
 
 
 def write(tmp_path, content):
@@ -101,3 +101,64 @@ def test_an_unknown_name_is_refused_and_the_known_ones_listed():
     message = str(refusal.value)
     assert "nope" in message
     assert all(name in message for name in ("a", "b", "c"))
+
+
+# --- mountpoints ----------------------------------------------------------
+
+
+def test_a_box_has_no_mountpoints_unless_the_file_gives_it_some(tmp_path):
+    path = write(tmp_path, {"mac_addresses": {"one": "02:00:00:00:00:01"}})
+    assert load(path)[0].mountpoints == ()
+
+
+def test_a_box_may_have_several_mountpoints(tmp_path):
+    path = write(tmp_path, {
+        "mac_addresses": {"one": "02:00:00:00:00:01", "two": "02:00:00:00:00:02"},
+        "mountpoints": {"one": ["films", "/home/martin/mounts/music"]}})
+    one, two = load(path)
+    assert one.mountpoints == ("films", "/home/martin/mounts/music")
+    assert two.mountpoints == ()
+
+
+def test_a_single_mountpoint_need_not_be_a_list(tmp_path):
+    path = write(tmp_path, {
+        "mac_addresses": {"one": "02:00:00:00:00:01"},
+        "mountpoints": {"one": "films"}})
+    assert load(path)[0].mountpoints == ("films",)
+
+
+def test_mountpoints_for_a_box_that_is_not_listed_are_refused(tmp_path):
+    path = write(tmp_path, {
+        "mac_addresses": {"one": "02:00:00:00:00:01"},
+        "mountpoints": {"stray": ["films"]}})
+    with pytest.raises(DevicesError, match="stray"):
+        load(path)
+
+
+@pytest.mark.parametrize("entry", [[""], [7], 7, {"a": "b"}, ["relative/path"]])
+def test_a_mountpoint_that_is_neither_a_name_nor_a_full_path_is_refused(tmp_path, entry):
+    path = write(tmp_path, {
+        "mac_addresses": {"one": "02:00:00:00:00:01"},
+        "mountpoints": {"one": entry}})
+    with pytest.raises(DevicesError, match="one"):
+        load(path)
+
+
+def test_slots_are_read_from_the_private_mounts_file(tmp_path):
+    path = tmp_path / "mounts.env"
+    path.write_text(
+        "# where the shares are\n"
+        "\n"
+        "FILMS_SHARE=192.0.2.10/films\n"
+        "FILMS_MOUNTPOINT=/home/martin/mounts/shares/films\n"
+        '  TV2_MOUNTPOINT = "/home/martin/mounts/shares/tv two" \n'
+        "ODD_MOUNTPOINT='/mnt/odd=one'\n")
+    assert load_slots(path) == {
+        "films": "/home/martin/mounts/shares/films",
+        "tv2": "/home/martin/mounts/shares/tv two",
+        "odd": "/mnt/odd=one",
+    }
+
+
+def test_a_machine_with_no_private_mounts_file_has_no_slots(tmp_path):
+    assert load_slots(tmp_path / "nowhere.env") == {}

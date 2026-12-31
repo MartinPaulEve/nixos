@@ -6,6 +6,7 @@ is the only part that touches it. The tests hand in a made-up one.
 
 import ipaddress
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -48,6 +49,23 @@ class Status:
 
 
 @dataclass(frozen=True)
+class Share:
+    """One of a box's mountpoints: as the devices file names it, where that
+    is on this machine (None if nowhere), and whether it is mounted."""
+    name: str
+    path: str | None
+    mounted: bool
+
+
+@dataclass(frozen=True)
+class Mounting:
+    """How mounting or unmounting a box's shares went: the names of those
+    it was done for, and why not for each of the rest."""
+    done: tuple = ()
+    failed: tuple = ()
+
+
+@dataclass(frozen=True)
 class Outcome:
     """How a shutdown went: "shutting-down", "already-off" or "failed"."""
     result: str
@@ -77,6 +95,30 @@ def local_networks(interfaces_json):
     return networks
 
 
+def mounted_paths(mounts_text):
+    """Every mountpoint in use, from /proc/self/mounts.
+
+    The second field of each line, in which a space (and anything else that
+    would break the line up) is written as a backslash and three octal digits.
+    """
+    paths = set()
+    for line in mounts_text.splitlines():
+        fields = line.split()
+        if len(fields) >= 2:
+            paths.add(re.sub(r"\\([0-7]{3})", lambda code: chr(int(code.group(1), 8)), fields[1]))
+    return paths
+
+
+def _reason(done, program):
+    """Why a mount or unmount failed: the first thing it said.
+
+    mount.cifs follows its reason with a line pointing at its manual, so
+    the first line is the one worth showing, not the last.
+    """
+    said = [line.strip() for line in done.stderr.splitlines() if line.strip()]
+    return said[0] if said else f"{program} ended with status {done.returncode}"
+
+
 def addresses_of(mac, neighbours_json):
     """The addresses the neighbour table has against a MAC address.
 
@@ -90,9 +132,10 @@ def addresses_of(mac, neighbours_json):
 
 
 class Nas:
-    def __init__(self, boxes, lan):
+    def __init__(self, boxes, lan, slots=None):
         self.boxes = list(boxes)
         self.lan = lan
+        self.slots = dict(slots or {})
         self._searched_at = None
 
     # --- wake -----------------------------------------------------------
@@ -186,6 +229,56 @@ class Nas:
             if answer == "closed" or self.lan.ping(address):
                 return Status(on=True, address=address, ssh=False)
         return Status(on=False, address=addresses[0] if len(addresses) == 1 else None)
+
+    # --- shares ---------------------------------------------------------
+
+    def shares(self, box):
+        """The box's mountpoints on this machine, and which are mounted."""
+        mounted = mounted_paths(self.lan.mounts_text())
+        shares = []
+        for name in box.mountpoints:
+            # A full path is itself; anything else is a slot of the private
+            # mounts file, which may not have it on this machine.
+            path = name if name.startswith("/") else self.slots.get(name.lower())
+            shares.append(Share(name, path, path is not None and path.rstrip("/") in mounted))
+        return shares
+
+    def mount(self, box):
+        """Mount each of the box's shares that is not mounted yet.
+
+        Each is mounted as /etc/fstab has it (`mount <mountpoint>`), which
+        the `user` option there lets martin do. Nothing is tried while the
+        box does not answer: a mount of a share whose server is not there
+        only waits a long time to fail.
+        """
+        wanted = [share for share in self.shares(box) if not share.mounted]
+        on = bool(wanted) and self.answering([box])[box.name]
+        done, failed = [], []
+        for share in wanted:
+            if share.path is None:
+                failed.append((share.name, "this machine's mounts file has no mountpoint for it"))
+            elif not on:
+                failed.append((share.name, f"{box.name} is not on"))
+            else:
+                result = self.lan.run(["mount", share.path], timeout=45)
+                if result.returncode == 0:
+                    done.append(share.name)
+                else:
+                    failed.append((share.name, _reason(result, "mount")))
+        return Mounting(tuple(done), tuple(failed))
+
+    def unmount(self, box):
+        """Unmount each of the box's shares that is mounted."""
+        done, failed = [], []
+        for share in self.shares(box):
+            if not share.mounted:
+                continue
+            result = self.lan.run(["umount", share.path], timeout=45)
+            if result.returncode == 0:
+                done.append(share.name)
+            else:
+                failed.append((share.name, _reason(result, "umount")))
+        return Mounting(tuple(done), tuple(failed))
 
     # --- shut down ------------------------------------------------------
 

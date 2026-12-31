@@ -924,7 +924,8 @@ nasstatus       # a screen showing which are on
 ```
 
 `nasstatus` has a row for each box. `w` wakes the selected box, `s` shuts it
-down (it asks first), `r` looks again at once and `q` quits. Left alone it
+down (it asks first), `m` mounts its shares and `u` unmounts them, `r` looks
+again at once and `q` quits. Left alone it
 keeps itself up to date every 15 seconds, by ping only: a box's ssh port is
 tried when the screen opens, for `r`, and when a ping shows the box has come
 on or gone off since its row was filled in, and not otherwise.
@@ -936,7 +937,8 @@ of the shares they serve:
 ```json
 {
   "mac_addresses": { "lg": "00:11:22:aa:bb:cc", "sh": "00:11:22:aa:bb:dd" },
-  "ip_addresses":  { "lg": "192.168.1.20" }
+  "ip_addresses":  { "lg": "192.168.1.20" },
+  "mountpoints":   { "lg": ["lg1"], "sh": ["sh", "lg2"] }
 }
 ```
 
@@ -949,6 +951,18 @@ the box is not in it yet. A Tailscale address is refused there, since the
 point is to reach the boxes without Tailscale. The copy in `~/mounts` cannot
 be edited, like anything Home Manager places: change the file in the
 repository and rebuild.
+
+`mountpoints` says which of this machine's mounts are shares on which box, so
+that `m` and `u` can mount and unmount them a box at a time; a box can have
+several. An entry is the name of a slot of the [CIFS shares](#cifs-shares)
+(`sh`, `lg1`, `lg2`, `ia`), and where that slot is mounted is read from the
+machine's private `~/.config/nixos/mounts.env`, so the paths stay out of the
+repository here as they do there. A full path (`/mnt/films`) can be given
+instead, for a mount that is not one of those. Each share is mounted with
+`mount <mountpoint>` and so has to be in `/etc/fstab` with the `user` option,
+as the CIFS shares are. The Mounted column says how many of a box's shares
+are mounted; nothing is mounted from a box that is not on, and `u` works
+whether it is on or not.
 
 A box counts as on when it answers at its local address: on the ssh port,
 or failing that to a ping. Waking one is a UDP broadcast on each local network

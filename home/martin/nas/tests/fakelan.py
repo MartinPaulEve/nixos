@@ -114,6 +114,13 @@ class FakeLan:
     # The hosts ~/.ssh/config says to forward the ssh agent to, as it does
     # for some of the real boxes' names.
     config_forwards_agent: set = field(default_factory=set)
+    # This machine's fstab: each mountpoint in it, and the box whose share
+    # it is. Then what is mounted, what would not unmount for being in use,
+    # and what a share's server says to a mount it will not allow.
+    fstab: dict = field(default_factory=dict)
+    mounted: set = field(default_factory=set)
+    busy: set = field(default_factory=set)
+    refuses: dict = field(default_factory=dict)
 
     # --- what the tests ask of it -------------------------------------
 
@@ -150,6 +157,19 @@ class FakeLan:
         entries.append({"dst": "192.168.7.199", "dev": "eth0", "state": ["FAILED"]})
         return json.dumps(entries)
 
+    def mounts_text(self):
+        """What is mounted, as /proc/self/mounts has it."""
+        lines = [
+            "/dev/nvme0n1p2 / btrfs rw,relatime 0 0",
+            "tmpfs /run tmpfs rw,nosuid,nodev 0 0",
+            # Somebody else's share, and a folder that merely starts the same.
+            "//192.168.7.50/other /home/martin/mounts/other cifs rw,relatime 0 0",
+        ]
+        for path in sorted(self.mounted):
+            escaped = path.replace("\\", "\\134").replace(" ", "\\040")
+            lines.append(f"//{self.boxes[self.fstab[path]].address}/share {escaped} cifs rw,relatime 0 0")
+        return "\n".join(lines) + "\n"
+
     def send(self, data, address, port):
         if self.unreachable:
             raise OSError(101, self.unreachable)
@@ -182,6 +202,8 @@ class FakeLan:
         return True
 
     def run(self, argv, timeout=None):
+        if argv[0] in ("mount", "umount"):
+            return self._mount(argv[0], argv[-1])
         if argv[0] != "ssh":
             raise AssertionError(f"the fake network cannot run {argv[0]}")
         options, rest = {}, []
@@ -230,6 +252,30 @@ class FakeLan:
         return self.clock
 
     # --- inside the fake ----------------------------------------------
+
+    def _mount(self, program, path):
+        def failed(message):
+            return SimpleNamespace(returncode=32, stdout="", stderr=f"{message}\n")
+
+        if program == "umount":
+            if path not in self.mounted:
+                return failed(f"umount: {path}: not mounted.")
+            if path in self.busy:
+                return failed(f"umount: {path}: target is busy.")
+            self.mounted.discard(path)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if path not in self.fstab:
+            return failed(f"mount: {path}: can't find in /etc/fstab.")
+        if path in self.mounted:
+            return failed(f"mount: {path}: already mounted.")
+        manual = ("Refer to the mount.cifs(8) manual page (e.g. man mount.cifs) "
+                  "and kernel log messages (dmesg)")
+        if not self.boxes[self.fstab[path]].on:
+            return failed(f"mount error(113): could not connect to the server\n{manual}")
+        if path in self.refuses:
+            return failed(f"{self.refuses[path]}\n{manual}")
+        self.mounted.add(path)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     def _up_networks(self):
         networks = []

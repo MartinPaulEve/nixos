@@ -264,6 +264,109 @@ async def test_a_wake_that_fails_says_why_word_for_word(lan):
         assert "[Errno 101] no route to [fe80::1%eth0] [/via]" in message(app)
 
 
+# --- shares -----------------------------------------------------------------
+
+FILMS = "/home/martin/mounts/shares/films"
+MUSIC = "/home/martin/mounts/shares/music"
+PHOTOS = "/home/martin/mounts/my photos"
+
+
+def app_with_shares(lan, refresh_every=3600):
+    """alpha serves two shares, beta one, gamma none."""
+    lan.fstab = {FILMS: "alpha", MUSIC: "alpha", PHOTOS: "beta"}
+    boxes = [
+        Box("alpha", MACS["alpha"], ADDRESSES["alpha"], ("films", "music")),
+        Box("beta", MACS["beta"], ADDRESSES["beta"], (PHOTOS,)),
+        Box("gamma", MACS["gamma"], ADDRESSES["gamma"]),
+    ]
+    nas = Nas(boxes, lan, slots={"films": FILMS, "music": MUSIC})
+    return StatusApp(nas, refresh_every=refresh_every)
+
+
+def mounted(app, name):
+    return rows(app)[name][4]
+
+
+async def test_each_row_says_how_many_of_the_boxs_shares_are_mounted(lan):
+    lan.on("alpha")
+    lan.mounted = {MUSIC}
+    app = app_with_shares(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        assert [mounted(app, name) for name in MACS] == ["1 of 2", "0 of 1", ""]
+
+
+async def test_m_mounts_the_selected_boxs_shares(lan):
+    lan.on("alpha", "beta")
+    app = app_with_shares(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("m")
+        await settle(app, pilot)
+        assert lan.mounted == {FILMS, MUSIC}
+        assert [mounted(app, name) for name in MACS] == ["2 of 2", "0 of 1", ""]
+        assert "alpha" in message(app) and "mounted films, music" in message(app)
+
+
+async def test_u_unmounts_the_selected_boxs_shares(lan):
+    lan.on("alpha", "beta")
+    lan.mounted = {FILMS, MUSIC, PHOTOS}
+    app = app_with_shares(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("u")
+        await settle(app, pilot)
+        assert lan.mounted == {PHOTOS}
+        assert [mounted(app, name) for name in MACS] == ["0 of 2", "1 of 1", ""]
+        assert "alpha" in message(app) and "unmounted films, music" in message(app)
+
+
+async def test_m_for_a_box_that_is_off_mounts_nothing_and_says_so(lan):
+    app = app_with_shares(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("m")
+        await settle(app, pilot)
+        assert lan.mounted == set()
+        assert "not on" in message(app)
+
+
+async def test_a_share_that_will_not_mount_says_why(lan):
+    lan.on("alpha")
+    lan.refuses = {FILMS: "mount error(13): Permission denied"}
+    app = app_with_shares(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("m")
+        await settle(app, pilot)
+        assert mounted(app, "alpha") == "1 of 2"
+        assert "mounted music" in message(app)
+        assert "films: mount error(13): Permission denied" in message(app)
+
+
+async def test_m_and_u_for_a_box_with_no_shares_say_so(lan):
+    lan.on("gamma")
+    app = app_with_shares(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("down", "down", "m")
+        await settle(app, pilot)
+        assert "gamma" in message(app) and "no mountpoints" in message(app)
+        await pilot.press("u")
+        await settle(app, pilot)
+        assert "gamma" in message(app) and "no mountpoints" in message(app)
+
+
+async def test_what_is_mounted_is_kept_up_to_date_without_a_key_being_pressed(lan):
+    lan.on("alpha")
+    app = app_with_shares(lan, refresh_every=0.1)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        assert mounted(app, "alpha") == "0 of 2"
+        lan.mounted = {FILMS}
+        assert await eventually(app, pilot, lambda: mounted(app, "alpha") == "1 of 2")
+
+
 async def test_q_quits(lan):
     app = app_for(lan)
     async with app.run_test() as pilot:

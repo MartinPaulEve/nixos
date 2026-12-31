@@ -26,7 +26,8 @@ let
       && devices.mac_addresses != { }
       && builtins.all builtins.isString (builtins.attrValues devices.mac_addresses)
       && builtins.all (name: devices.mac_addresses ? ${name})
-        (builtins.attrNames (devices.ip_addresses or { }));
+        (builtins.attrNames (devices.ip_addresses or { })
+          ++ builtins.attrNames (devices.mountpoints or { }));
     # Everything uv needs to run it, and nothing it would have to write to.
     nas-program-installed =
       let program = (homeFile host ".local/share/nasboxes").source; in

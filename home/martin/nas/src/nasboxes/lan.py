@@ -24,6 +24,14 @@ class Lan:
         done = self.run(["ip", "-json", "-4", what, "show"], timeout=10)
         return done.stdout if done.returncode == 0 and done.stdout.strip() else "[]"
 
+    def mounts_text(self):
+        """What is mounted on this machine, as the kernel lists it."""
+        try:
+            with open("/proc/self/mounts") as mounts:
+                return mounts.read()
+        except OSError:
+            return ""
+
     def send(self, data, address, port):
         """Send one UDP datagram, to a broadcast address or an ordinary one."""
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:

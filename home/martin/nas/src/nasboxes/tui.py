@@ -2,6 +2,8 @@
 
     w   wake the selected box
     s   shut the selected box down (asks first)
+    m   mount the selected box's shares
+    u   unmount them
     r   look again now
     q   quit
 
@@ -9,7 +11,8 @@ There are two ways of looking. A full look, at the start and for r, tries
 each box's ssh port as well as whether it is on. A glance, every fifteen
 seconds and after waking or shutting a box down, only pings: a box is looked
 at in full again only if the ping says it has come on or gone off since its
-row was last filled in.
+row was last filled in. Either way, how many of each box's shares are
+mounted is read afresh: that is a look at this machine, not at the network.
 
 Looking at the boxes, waking one and shutting one down all wait on the
 network, so each runs on a thread of its own and hands what it found back
@@ -73,6 +76,8 @@ class StatusApp(App):
     BINDINGS: ClassVar[list] = [
         Binding("w", "wake", "Wake"),
         Binding("s", "shut_down", "Shut down"),
+        Binding("m", "mount", "Mount"),
+        Binding("u", "unmount", "Unmount"),
         Binding("r", "look", "Look again"),
         Binding("q", "quit", "Quit"),
     ]
@@ -101,10 +106,10 @@ class StatusApp(App):
     def on_mount(self):
         table = self.query_one(DataTable)
         for key, label in (("name", "Box"), ("state", "State"), ("address", "Local address"),
-                           ("ssh", "SSH"), ("mac", "MAC address")):
+                           ("ssh", "SSH"), ("mounted", "Mounted"), ("mac", "MAC address")):
             table.add_column(label, key=key)
         for box in self.nas.boxes:
-            table.add_row(box.name, "…", box.address or "", "", box.mac, key=box.name)
+            table.add_row(box.name, "…", box.address or "", "", "", box.mac, key=box.name)
         table.focus()
         self.action_look()
         # A glance that comes due while the screen is still looking is
@@ -113,7 +118,8 @@ class StatusApp(App):
 
     def check_action(self, action, parameters):
         # While a question is up, only its own keys (and quitting) do anything.
-        return not (action in ("wake", "shut_down", "look") and len(self.screen_stack) > 1)
+        acts = ("wake", "shut_down", "mount", "unmount", "look")
+        return not (action in acts and len(self.screen_stack) > 1)
 
     # --- looking --------------------------------------------------------
 
@@ -145,17 +151,21 @@ class StatusApp(App):
                 changed = [box for box in self.nas.boxes
                            if answering[box.name] != shown.get(box.name)]
                 statuses = self.nas.statuses(changed) if changed else {}
+            shares = {box.name: self.nas.shares(box) for box in self.nas.boxes}
         except (OSError, ValueError) as problem:  # the screen outlives a bad look
-            self.call_from_thread(self._looked, None, f"could not look: {problem}")
+            self.call_from_thread(self._looked, None, None, f"could not look: {problem}")
         else:
-            self.call_from_thread(self._looked, statuses, None)
+            self.call_from_thread(self._looked, statuses, shares, None)
 
-    def _looked(self, statuses, problem):
+    def _looked(self, statuses, shares, problem):
         self._looking = False
         if problem is not None:
             self._say(problem)
         else:
             table = self.screen_stack[0].query_one(DataTable)
+            for name, found in shares.items():
+                count = sum(share.mounted for share in found)
+                table.update_cell(name, "mounted", f"{count} of {len(found)}" if found else "")
             for name, status in statuses.items():
                 self._shown[name] = status.on
                 state = Text("on", style="bold green") if status.on else Text("off", style="dim")
@@ -221,6 +231,33 @@ class StatusApp(App):
         else:
             said = f"{box.name}: could not be shut down: {outcome.detail}"
         self.call_from_thread(self._done, said)
+
+    def action_mount(self):
+        self._mounting(mount=True)
+
+    def action_unmount(self):
+        self._mounting(mount=False)
+
+    def _mounting(self, mount):
+        box = self._selected()
+        if box is None:
+            return
+        if not box.mountpoints:
+            self._say(f"{box.name}: has no mountpoints in the devices file")
+            return
+        self._say(f"{box.name}: {'mounting' if mount else 'unmounting'} its shares…")
+        self._mount(box, mount)
+
+    @work(thread=True)
+    def _mount(self, box, mount):
+        outcome = self.nas.mount(box) if mount else self.nas.unmount(box)
+        said = []
+        if outcome.done:
+            said.append(f"{'mounted' if mount else 'unmounted'} {', '.join(outcome.done)}")
+        said += [f"{name}: {why}" for name, why in outcome.failed]
+        if not said:
+            said = ["its shares are mounted already" if mount else "none of its shares is mounted"]
+        self.call_from_thread(self._done, f"{box.name}: {'; '.join(said)}")
 
     def _done(self, said):
         self._say(said)

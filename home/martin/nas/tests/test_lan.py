@@ -61,3 +61,8 @@ def test_this_machines_interfaces_and_neighbours_are_listed():
 @pytest.mark.skipif(shutil.which("ping") is None, reason="needs ping")
 def test_this_machine_answers_its_own_ping():
     assert Lan().ping("127.0.0.1") is True
+
+
+def test_what_is_mounted_on_this_machine_is_listed():
+    mounts = Lan().mounts_text().splitlines()
+    assert any(line.split()[1] == "/" for line in mounts)
