@@ -1,3 +1,7 @@
+import html
+import re
+
+import pytest
 from conftest import ADDRESSES, MACS
 from nasboxes.devices import Box
 from nasboxes.nas import Nas
@@ -31,6 +35,13 @@ def rows(app):
 
 def state(app, name):
     return rows(app)[name][1]
+
+
+def drawn(app):
+    """Everything on the screen as it is actually drawn, as plain text."""
+    picture = app.export_screenshot()
+    pieces = re.findall(r"<text[^>]*>(.*?)</text>", picture, flags=re.DOTALL)
+    return html.unescape(" ".join(pieces)).replace("\xa0", " ")
 
 
 def message(app):
@@ -82,6 +93,59 @@ async def test_s_then_y_shuts_the_selected_box_down(lan):
         assert [lan.box(name).on for name in MACS] == [True, True, False]
         assert state(app, "gamma") == "off"
         assert "gamma" in message(app)
+
+
+async def test_s_asks_a_question_that_can_be_read_and_says_how_to_answer(lan):
+    lan.on("alpha")
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("s")
+        await settle(app, pilot)
+        shown = " ".join(drawn(app).split())
+        assert "Shut alpha down?" in shown
+        assert "y to shut it down" in shown
+        assert "n to leave it on" in shown
+
+
+@pytest.mark.parametrize("key", ["n", "N", "escape", "q"])
+async def test_the_question_goes_away_without_a_shutdown(lan, key):
+    lan.on("alpha")
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("s")
+        await settle(app, pilot)
+        await pilot.press(key)
+        await settle(app, pilot)
+        assert app.is_running
+        assert "Shut alpha down?" not in " ".join(drawn(app).split())
+        assert lan.box("alpha").on
+        assert "left on" in message(app)
+
+
+async def test_capital_y_answers_yes_too(lan):
+    lan.on("alpha")
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("s")
+        await settle(app, pilot)
+        await pilot.press("Y")
+        await settle(app, pilot)
+        assert not lan.box("alpha").on
+
+
+async def test_what_is_happening_is_said_while_a_shutdown_is_under_way(lan):
+    lan.on("alpha")
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("s")
+        await settle(app, pilot)
+        await pilot.press("y")
+        await settle(app, pilot)
+        assert "alpha" in message(app) and "shutting down" in message(app)
 
 
 async def test_s_then_n_leaves_the_box_on(lan):

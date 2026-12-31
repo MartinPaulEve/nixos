@@ -25,27 +25,37 @@ from .nas import WakeError
 
 
 class Confirm(ModalScreen):
-    """A question answered with y or n."""
+    """A question, with what answers it written underneath."""
 
     BINDINGS: ClassVar[list] = [
-        Binding("y", "answer(True)", "Yes"),
-        Binding("n,escape", "answer(False)", "No"),
+        Binding("y,Y", "answer(True)", "Yes"),
+        # q too: with a question up, it should take the question away, not
+        # the whole screen.
+        Binding("n,N,escape,q", "answer(False)", "No"),
     ]
+    # Each piece is as wide as its text. Left at the default, which shares
+    # out the width of a box that is itself only as wide as what it holds,
+    # the text gets no width at all and the box is drawn empty.
     DEFAULT_CSS = """
     Confirm { align: center middle; }
     Confirm > Vertical {
         width: auto; height: auto; padding: 1 3;
         border: round $warning; background: $surface;
     }
+    Confirm Static { width: auto; height: auto; }
+    Confirm #answers { margin-top: 1; color: $text-muted; }
     """
 
-    def __init__(self, question):
+    def __init__(self, question, yes, no):
         super().__init__()
         self.question = question
+        self.yes = yes
+        self.no = no
 
     def compose(self):
         with Vertical():
-            yield Static(f"{self.question}  [b]y[/b] / [b]n[/b]")
+            yield Static(self.question, markup=False)
+            yield Static(f"y to {self.yes}, n to {self.no}", id="answers", markup=False)
 
     def action_answer(self, yes):
         self.dismiss(yes)
@@ -164,8 +174,11 @@ class StatusApp(App):
             if yes:
                 self._say(f"{box.name}: logging in to shut it down…")
                 self._shut_down(box)
+            else:
+                self._say(f"{box.name}: left on")
 
-        self.push_screen(Confirm(f"Shut {box.name} down?"), answered)
+        self.push_screen(
+            Confirm(f"Shut {box.name} down?", yes="shut it down", no="leave it on"), answered)
 
     @work(thread=True)
     def _shut_down(self, box):
