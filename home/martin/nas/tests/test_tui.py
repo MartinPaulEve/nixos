@@ -1,0 +1,140 @@
+from conftest import ADDRESSES, MACS
+from nasboxes.devices import Box
+from nasboxes.nas import Nas
+from nasboxes.tui import StatusApp
+from textual.widgets import DataTable
+
+
+def app_for(lan):
+    boxes = [Box(name, MACS[name], ADDRESSES[name]) for name in MACS]
+    # No refreshing on a timer: a test looks when it has done something.
+    return StatusApp(Nas(boxes, lan), refresh_every=3600)
+
+
+async def settle(app, pilot):
+    """Wait for whatever the app set going to finish and be drawn."""
+    for _ in range(3):
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+    await pilot.pause()
+
+
+def rows(app):
+    """What the table shows: for each box, the text of its row."""
+    table = app.screen_stack[0].query_one(DataTable)
+    shown = {}
+    for index in range(table.row_count):
+        cells = [str(cell) for cell in table.get_row_at(index)]
+        shown[cells[0]] = cells
+    return shown
+
+
+def state(app, name):
+    return rows(app)[name][1]
+
+
+def message(app):
+    return str(app.screen_stack[0].query_one("#message").render())
+
+
+async def test_there_is_a_row_for_each_box_with_its_state(lan):
+    lan.on("beta")
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        assert list(rows(app)) == ["alpha", "beta", "gamma"]
+        assert [state(app, name) for name in MACS] == ["off", "on", "off"]
+        assert "192.168.7.11" in rows(app)["beta"]
+        assert MACS["beta"] in rows(app)["beta"]
+
+
+async def test_r_looks_again(lan):
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        assert state(app, "alpha") == "off"
+        lan.on("alpha")
+        await pilot.press("r")
+        await settle(app, pilot)
+        assert state(app, "alpha") == "on"
+
+
+async def test_w_wakes_the_selected_box(lan):
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("down", "w")
+        await settle(app, pilot)
+        assert [lan.box(name).on for name in MACS] == [False, True, False]
+        assert state(app, "beta") == "on"
+        assert "beta" in message(app)
+
+
+async def test_s_then_y_shuts_the_selected_box_down(lan):
+    lan.on("alpha", "beta", "gamma")
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("down", "down", "s")
+        await settle(app, pilot)
+        await pilot.press("y")
+        await settle(app, pilot)
+        assert [lan.box(name).on for name in MACS] == [True, True, False]
+        assert state(app, "gamma") == "off"
+        assert "gamma" in message(app)
+
+
+async def test_s_then_n_leaves_the_box_on(lan):
+    lan.on("alpha")
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("s")
+        await settle(app, pilot)
+        await pilot.press("n")
+        await settle(app, pilot)
+        assert lan.box("alpha").on
+        assert state(app, "alpha") == "on"
+
+
+async def test_nothing_is_shut_down_before_the_question_is_answered(lan):
+    lan.on("alpha")
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("s")
+        await settle(app, pilot)
+        assert lan.box("alpha").on
+
+
+async def test_a_shutdown_that_fails_says_why(lan):
+    lan.on("alpha").box("alpha").login = "sudo-password"
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("s")
+        await settle(app, pilot)
+        await pilot.press("y")
+        await settle(app, pilot)
+        assert lan.box("alpha").on
+        assert "password" in message(app)
+
+
+async def test_a_wake_that_fails_says_why_word_for_word(lan):
+    # Square brackets, which a screen might take for formatting.
+    lan.unreachable = "no route to [fe80::1%eth0] [/via]"
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("w")
+        await settle(app, pilot)
+        assert "[Errno 101] no route to [fe80::1%eth0] [/via]" in message(app)
+
+
+async def test_q_quits(lan):
+    app = app_for(lan)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        await pilot.press("q")
+        await settle(app, pilot)
+    assert not app.is_running

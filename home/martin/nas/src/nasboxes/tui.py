@@ -1,0 +1,183 @@
+"""The status screen: a row for each box, kept up to date.
+
+    w   wake the selected box
+    s   shut the selected box down (asks first)
+    r   look again now
+    q   quit
+
+Looking at the boxes, waking one and shutting one down all wait on the
+network, so each runs on a thread of its own and hands what it found back
+to the screen; the screen itself never waits.
+"""
+
+from datetime import datetime
+from typing import ClassVar
+
+from rich.text import Text
+from textual import work
+from textual.app import App
+from textual.binding import Binding
+from textual.containers import Vertical
+from textual.screen import ModalScreen
+from textual.widgets import DataTable, Footer, Header, Static
+
+from .nas import WakeError
+
+
+class Confirm(ModalScreen):
+    """A question answered with y or n."""
+
+    BINDINGS: ClassVar[list] = [
+        Binding("y", "answer(True)", "Yes"),
+        Binding("n,escape", "answer(False)", "No"),
+    ]
+    DEFAULT_CSS = """
+    Confirm { align: center middle; }
+    Confirm > Vertical {
+        width: auto; height: auto; padding: 1 3;
+        border: round $warning; background: $surface;
+    }
+    """
+
+    def __init__(self, question):
+        super().__init__()
+        self.question = question
+
+    def compose(self):
+        with Vertical():
+            yield Static(f"{self.question}  [b]y[/b] / [b]n[/b]")
+
+    def action_answer(self, yes):
+        self.dismiss(yes)
+
+
+class StatusApp(App):
+    TITLE = "NAS boxes"
+    ENABLE_COMMAND_PALETTE = False
+    BINDINGS: ClassVar[list] = [
+        Binding("w", "wake", "Wake"),
+        Binding("s", "shut_down", "Shut down"),
+        Binding("r", "look", "Look again"),
+        Binding("q", "quit", "Quit"),
+    ]
+    CSS = """
+    DataTable { height: 1fr; }
+    #message { height: auto; min-height: 1; padding: 0 1; color: $text-muted; }
+    """
+
+    def __init__(self, nas, refresh_every=5.0):
+        super().__init__()
+        self.nas = nas
+        self.refresh_every = refresh_every
+        self._looking = False
+        self._look_again = False
+
+    def compose(self):
+        yield Header()
+        yield DataTable(cursor_type="row", zebra_stripes=True)
+        yield Static("", id="message", markup=False)
+        yield Footer()
+
+    def on_mount(self):
+        table = self.query_one(DataTable)
+        for key, label in (("name", "Box"), ("state", "State"), ("address", "Local address"),
+                           ("ssh", "SSH"), ("mac", "MAC address")):
+            table.add_column(label, key=key)
+        for box in self.nas.boxes:
+            table.add_row(box.name, "…", box.address or "", "", box.mac, key=box.name)
+        table.focus()
+        self.action_look()
+        self.set_interval(self.refresh_every, self.action_look)
+
+    def check_action(self, action, parameters):
+        # While a question is up, only its own keys (and quitting) do anything.
+        return not (action in ("wake", "shut_down", "look") and len(self.screen_stack) > 1)
+
+    # --- looking --------------------------------------------------------
+
+    def action_look(self):
+        """Look at every box, or if that is under way, once more after it."""
+        if self._looking:
+            self._look_again = True
+            return
+        self._looking = True
+        self._look()
+
+    @work(thread=True)
+    def _look(self):
+        try:
+            statuses = self.nas.statuses()
+        except (OSError, ValueError) as problem:  # the screen outlives a bad look
+            self.call_from_thread(self._looked, None, f"could not look: {problem}")
+        else:
+            self.call_from_thread(self._looked, statuses, None)
+
+    def _looked(self, statuses, problem):
+        self._looking = False
+        if problem is not None:
+            self._say(problem)
+        else:
+            table = self.screen_stack[0].query_one(DataTable)
+            for name, status in statuses.items():
+                state = Text("on", style="bold green") if status.on else Text("off", style="dim")
+                table.update_cell(name, "state", state)
+                table.update_cell(name, "address", status.address or "not found")
+                table.update_cell(name, "ssh", "yes" if status.ssh else ("no" if status.on else ""))
+            self.sub_title = f"as of {datetime.now():%H:%M:%S}"
+        if self._look_again:
+            self._look_again = False
+            self.action_look()
+
+    # --- doing ----------------------------------------------------------
+
+    def _selected(self):
+        table = self.screen_stack[0].query_one(DataTable)
+        if not 0 <= table.cursor_row < len(self.nas.boxes):
+            return None
+        return self.nas.boxes[table.cursor_row]
+
+    def _say(self, text):
+        self.screen_stack[0].query_one("#message", Static).update(text)
+
+    def action_wake(self):
+        box = self._selected()
+        if box is not None:
+            self._say(f"{box.name}: sending a wake-up packet…")
+            self._wake(box)
+
+    @work(thread=True)
+    def _wake(self, box):
+        try:
+            self.nas.wake(box)
+        except WakeError as problem:
+            said = f"{box.name}: no wake-up packet could be sent: {problem}"
+        else:
+            said = f"{box.name}: wake-up packet sent; it takes a while to start"
+        self.call_from_thread(self._done, said)
+
+    def action_shut_down(self):
+        box = self._selected()
+        if box is None:
+            return
+
+        def answered(yes):
+            if yes:
+                self._say(f"{box.name}: logging in to shut it down…")
+                self._shut_down(box)
+
+        self.push_screen(Confirm(f"Shut {box.name} down?"), answered)
+
+    @work(thread=True)
+    def _shut_down(self, box):
+        outcome = self.nas.shut_down(box)
+        if outcome.result == "shutting-down":
+            said = f"{box.name}: shutting down"
+        elif outcome.result == "already-off":
+            said = f"{box.name}: already off"
+        else:
+            said = f"{box.name}: could not be shut down: {outcome.detail}"
+        self.call_from_thread(self._done, said)
+
+    def _done(self, said):
+        self._say(said)
+        self.action_look()

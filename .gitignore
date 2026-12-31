@@ -8,3 +8,7 @@ result-*
 
 # Python bytecode caches (from running the Sublime plugin tests).
 __pycache__/
+
+# The NAS program's own virtualenv and test cache (home/martin/nas).
+.venv/
+.pytest_cache/

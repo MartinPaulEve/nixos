@@ -1,0 +1,277 @@
+"""A made-up local network, standing in for the real one in every test.
+
+It has the same methods as nasboxes.lan.Lan, and behind them a handful of
+boxes that behave as real ones do: a wake-up packet for a box's MAC address,
+broadcast on the network the box is on, turns it on; a shutdown that gets as
+far as running `poweroff` on it as root turns it off. Nothing leaves the
+machine the tests run on.
+
+What a login runs really is run, by sh, against stand-ins for the three
+programs it can call on a box (id, sudo, poweroff), so that a test finds out
+what a command would do there and not merely how it is spelled.
+"""
+
+import ipaddress
+import json
+import subprocess
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+
+ETHERNET = {
+    "ifname": "eth0",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "operstate": "UP",
+    "addr_info": [{
+        "family": "inet", "local": "192.168.7.2", "prefixlen": 24,
+        "broadcast": "192.168.7.255", "scope": "global", "label": "eth0",
+    }],
+}
+SECOND_ETHERNET = {
+    "ifname": "eth1",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "operstate": "UP",
+    "addr_info": [{
+        "family": "inet", "local": "10.20.30.2", "prefixlen": 24,
+        "broadcast": "10.20.30.255", "scope": "global", "label": "eth1",
+    }],
+}
+LOOPBACK = {
+    "ifname": "lo",
+    "flags": ["LOOPBACK", "UP", "LOWER_UP"],
+    "operstate": "UNKNOWN",
+    "addr_info": [{
+        "family": "inet", "local": "127.0.0.1", "prefixlen": 8,
+        "scope": "host", "label": "lo",
+    }],
+}
+TAILSCALE = {
+    "ifname": "tailscale0",
+    "flags": ["POINTOPOINT", "MULTICAST", "NOARP", "UP", "LOWER_UP"],
+    "operstate": "UNKNOWN",
+    "addr_info": [{
+        "family": "inet", "local": "100.90.1.2", "prefixlen": 32,
+        "scope": "global", "label": "tailscale0",
+    }],
+}
+# A bridge with nothing plugged into it: configured, but down.
+DOWN_BRIDGE = {
+    "ifname": "docker0",
+    "flags": ["NO-CARRIER", "BROADCAST", "MULTICAST", "UP"],
+    "operstate": "DOWN",
+    "addr_info": [{
+        "family": "inet", "local": "172.17.0.1", "prefixlen": 16,
+        "broadcast": "172.17.255.255", "scope": "global", "label": "docker0",
+    }],
+}
+USUAL_INTERFACES = [LOOPBACK, ETHERNET, TAILSCALE, DOWN_BRIDGE]
+
+
+@dataclass
+class FakeBox:
+    mac: str
+    address: str
+    on: bool = False
+    # What its ssh port does while it is on: "open", "closed" (refuses the
+    # connection) or "silent" (drops it; the box still answers a ping).
+    ssh: str = "open"
+    # Who a login is: "root", "sudo" (may sudo without a password),
+    # "sudo-password" (sudo asks for one) or "denied" (no key gets in).
+    login: str = "sudo"
+    # Whether powering off cuts the connection before ssh hears how the
+    # command ended.
+    drops_connection: bool = False
+    # Whether this machine has exchanged packets with it: only then is it
+    # in the neighbour table.
+    heard: bool = False
+    # Off, but still in the neighbour table from when it was on.
+    lingers: bool = False
+
+
+def _magic(mac):
+    return b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+
+
+@dataclass
+class FakeLan:
+    workdir: object
+    boxes: dict
+    interfaces: list = field(default_factory=lambda: list(USUAL_INTERFACES))
+    clock: float = 1000.0
+    # Every datagram this machine put on the wire, as (address, port, data).
+    wire: list = field(default_factory=list)
+    # Set, the kernel refuses to send anything at all, and says this.
+    unreachable: str = ""
+
+    # --- what the tests ask of it -------------------------------------
+
+    def box(self, name):
+        return self.boxes[name]
+
+    def on(self, *names):
+        for name in names:
+            self.boxes[name].on = True
+        return self
+
+    def advance(self, seconds):
+        self.clock += seconds
+
+    # --- the same methods as nasboxes.lan.Lan -------------------------
+
+    def interfaces_json(self):
+        return json.dumps(self.interfaces)
+
+    def neighbours_json(self):
+        entries = []
+        for box in self.boxes.values():
+            if box.on and box.heard:
+                state = "REACHABLE"
+            elif not box.on and box.lingers:
+                state = "STALE"
+            else:
+                continue
+            entries.append({
+                "dst": box.address, "dev": self._interface_of(box.address),
+                "lladdr": box.mac, "state": [state],
+            })
+        # An address nobody answered for, as the kernel lists one.
+        entries.append({"dst": "192.168.7.199", "dev": "eth0", "state": ["FAILED"]})
+        return json.dumps(entries)
+
+    def send(self, data, address, port):
+        if self.unreachable:
+            raise OSError(101, self.unreachable)
+        self.wire.append((address, port, data))
+        for network in self._up_networks():
+            if address == str(network.broadcast_address):
+                for box in self.boxes.values():
+                    if ipaddress.ip_address(box.address) in network and data == _magic(box.mac):
+                        box.on = True
+                return
+        box = self._box_at(address)
+        if box is not None:
+            box.heard = True
+
+    def tcp_probe(self, address, port, timeout=1.0):
+        box = self._box_at(address)
+        if box is None:
+            return "silent"
+        box.heard = True
+        return box.ssh if port == 22 else "closed"
+
+    def ping(self, address):
+        box = self._box_at(address)
+        if box is None:
+            return False
+        box.heard = True
+        return True
+
+    def run(self, argv, timeout=None):
+        if argv[0] != "ssh":
+            raise AssertionError(f"the fake network cannot run {argv[0]}")
+        options, rest = {}, []
+        arguments = iter(argv[1:])
+        for argument in arguments:
+            if argument == "-o":
+                key, _, value = next(arguments).partition("=")
+                options[key.lower()] = value
+            elif argument.startswith("-"):
+                continue
+            else:
+                rest.append(argument)
+        host, command = rest[0], " ".join(rest[1:])
+        address = options.get("hostname", host)
+
+        def failed(message):
+            return SimpleNamespace(returncode=255, stdout="", stderr=f"ssh: {message}\n")
+
+        try:
+            ipaddress.ip_address(address)
+        except ValueError:
+            # Names resolve over Tailscale, and this network has none of it.
+            return failed(f"Could not resolve hostname {address}: Name or service not known")
+        box = self._box_at(address)
+        if box is None:
+            return failed(f"connect to host {address} port 22: No route to host")
+        box.heard = True
+        if box.ssh != "open":
+            return failed(f"connect to host {address} port 22: Connection refused")
+        if box.login == "denied":
+            return SimpleNamespace(
+                returncode=255, stdout="",
+                stderr=f"{host}@{address}: Permission denied (publickey).\n")
+        return self._run_on(box, command)
+
+    def sleep(self, seconds):
+        self.clock += seconds
+
+    def monotonic(self):
+        return self.clock
+
+    # --- inside the fake ----------------------------------------------
+
+    def _up_networks(self):
+        networks = []
+        for interface in self.interfaces:
+            if interface["operstate"] == "DOWN":
+                continue
+            for info in interface["addr_info"]:
+                if "broadcast" in info:
+                    networks.append(ipaddress.ip_network(
+                        f"{info['local']}/{info['prefixlen']}", strict=False))
+        return networks
+
+    def _interface_of(self, address):
+        for interface in self.interfaces:
+            for info in interface["addr_info"]:
+                network = ipaddress.ip_network(
+                    f"{info['local']}/{info['prefixlen']}", strict=False)
+                if ipaddress.ip_address(address) in network:
+                    return interface["ifname"]
+        return "eth0"
+
+    def _box_at(self, address):
+        for box in self.boxes.values():
+            if box.on and box.address == address:
+                return box
+        return None
+
+    def _run_on(self, box, command):
+        """Run a login's command with sh, as the box would."""
+        bin_dir = self.workdir / f"bin-{box.address}"
+        bin_dir.mkdir(exist_ok=True)
+        powered_off = self.workdir / f"powered-off-{box.address}"
+
+        def program(name, body):
+            path = bin_dir / name
+            path.write_text("#!/bin/sh\n" + body)
+            path.chmod(0o755)
+
+        # Only root can power a box off; sudo makes its command root's.
+        program("id", 'if [ -n "$FAKE_ROOT" ]; then echo 0; else echo 1000; fi\n')
+        program("poweroff",
+                f'if [ -n "$FAKE_ROOT" ]; then : > "{powered_off}"; else\n'
+                '  echo "poweroff: must be superuser." >&2; exit 1\nfi\n')
+        if box.login == "sudo":
+            program("sudo",
+                    'while [ "${1#-}" != "$1" ]; do shift; done\n'
+                    'FAKE_ROOT=1 "$@"\n')
+        elif box.login == "sudo-password":
+            program("sudo", 'echo "sudo: a password is required" >&2; exit 1\n')
+        else:
+            (bin_dir / "sudo").unlink(missing_ok=True)
+
+        environment = {"PATH": str(bin_dir)}
+        if box.login == "root":
+            environment["FAKE_ROOT"] = "1"
+        done = subprocess.run(
+            ["/bin/sh", "-c", command], capture_output=True, text=True,
+            env=environment, timeout=30, check=False)
+        if powered_off.exists():
+            powered_off.unlink()
+            box.on = False
+            if box.drops_connection:
+                return SimpleNamespace(
+                    returncode=255, stdout=done.stdout,
+                    stderr=f"Connection to {box.address} closed by remote host.\n")
+        return SimpleNamespace(
+            returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
