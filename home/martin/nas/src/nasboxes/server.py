@@ -33,9 +33,11 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 
 from .auth import Refused, Verifier
 from .devices import UnknownBox, choose, load, load_slots
+from .hostmounts import OnHost
 from .lan import Lan
 from .nas import Nas, WakeError
 
@@ -75,6 +77,12 @@ ACTIONS = {
 def create_app(nas, verifier):
     # No pages of documentation: they fetch their scripts from elsewhere.
     app = FastAPI(title="NAS boxes", docs_url=None, redoc_url=None)
+
+    @app.exception_handler(OSError)
+    def unable(request, problem):
+        """This machine could not do its part (its mount helper is not
+        there, say). Nothing more was done; the answer says why."""
+        return JSONResponse({"detail": str(problem)}, status_code=503)
 
     def chosen(names):
         try:
@@ -155,12 +163,16 @@ def run():
     $NAS_DEVICES_FILE and $NAS_MOUNTS_FILE are the devices file and this
     machine's private mounts file; $NAS_API_SIGNERS is the file of SSH keys
     that may make something happen; $NAS_API_LISTEN is the address and port
-    to listen on.
+    to listen on. $NAS_MOUNT_SOCKET, if set, is the socket of the helper
+    that mounts on the host (hostmounts.py), for when this is in a container.
     """
     import uvicorn  # not needed by anything that only builds the app
 
     environ = os.environ
-    nas = Nas(load(environ["NAS_DEVICES_FILE"]), Lan(),
+    lan = Lan()
+    if environ.get("NAS_MOUNT_SOCKET"):
+        lan = OnHost(lan, environ["NAS_MOUNT_SOCKET"])
+    nas = Nas(load(environ["NAS_DEVICES_FILE"]), lan,
               slots=load_slots(environ.get("NAS_MOUNTS_FILE", "")))
     host, _, port = environ.get("NAS_API_LISTEN", LISTEN).rpartition(":")
     uvicorn.run(create_app(nas, Verifier(environ["NAS_API_SIGNERS"])),

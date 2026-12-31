@@ -32,7 +32,7 @@ def api(lan, api_keys):
         Box("gamma", MACS["gamma"], ADDRESSES["gamma"]),
     ]
     nas = Nas(boxes, lan, slots={"films": FILMS, "music": MUSIC})
-    return TestClient(create_app(nas, Verifier(api_keys.signers)))
+    return TestClient(create_app(nas, Verifier(api_keys.signers)), raise_server_exceptions=False)
 
 
 @pytest.fixture
@@ -329,3 +329,34 @@ def test_unmounting_every_boxs_shares(act, lan):
     assert sorted(results) == list(EVERY)
     assert results["beta"]["done"] == [PHOTOS]
     assert lan.mounted == set()
+
+
+# --- when the machine the API runs on cannot do its part -------------------
+
+
+@pytest.fixture
+def helpless(lan):
+    """The machine cannot say what is mounted: its mount helper is not there."""
+    def mounts_text():
+        raise OSError("the mount helper on the host did not answer")
+    lan.mounts_text = mounts_text
+    return lan
+
+
+def test_shares_that_cannot_be_looked_at_are_an_error_that_says_why(api, helpless):
+    answer = api.get("/boxes/shares")
+    assert answer.status_code == 503
+    assert "mount helper" in answer.json()["detail"]
+
+
+def test_a_box_is_not_shut_down_while_its_shares_cannot_be_looked_at(act, helpless):
+    helpless.on("alpha")
+    answer = act("/boxes/alpha/shutdown")
+    assert answer.status_code == 503
+    assert "mount helper" in answer.json()["detail"]
+    assert on(helpless) == ["alpha"]
+
+
+def test_looking_at_the_boxes_does_not_need_the_mount_helper(api, helpless):
+    helpless.on("alpha")
+    assert api.get("/boxes/status").json()["statuses"]["alpha"]["on"] is True
