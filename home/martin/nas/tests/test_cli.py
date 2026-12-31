@@ -1,21 +1,34 @@
 import io
+import shutil
 
 import pytest
+from conftest import API
 from nasboxes.cli import main, open_nas
+from nasboxes.client import ApiError
+from nasboxes.devices import load
+
+pytestmark = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="needs ssh-keygen")
 
 EVERY = ("alpha", "beta", "gamma")
 
 
 @pytest.fixture
-def nas(lan, devices_file):
-    """Runs the command line against the made-up network.
+def nas(here, serve, api_keys, devices_file, tmp_path):
+    """Runs the command line on a machine somewhere else, with the API in
+    front of the made-up network.
 
     Gives back the exit status and what was printed, normally and as errors.
+    `file` is the devices file on the machine the API runs on.
     """
-    def run(*argv, file=None):
+    def run(*argv, file=None, key=None, send=None, mounts_env=None):
         out, err = io.StringIO(), io.StringIO()
-        environ = {"NAS_DEVICES_FILE": str(file or devices_file())}
-        status = main(list(argv), lan=lan, out=out, err=err, environ=environ)
+        environ = {"HOME": str(tmp_path), "NAS_API": API,
+                   "NAS_API_KEY": str(key or api_keys.known)}
+        if mounts_env is not None:
+            (tmp_path / "mounts.env").write_text(mounts_env)
+            environ["NAS_MOUNTS_FILE"] = str(tmp_path / "mounts.env")
+        send = send or serve(load(file or devices_file()))
+        status = main(list(argv), lan=here, out=out, err=err, environ=environ, send=send)
         return status, out.getvalue(), err.getvalue()
     return run
 
@@ -112,24 +125,71 @@ def test_off_works_from_the_macs_alone(nas, lan, devices_file):
     assert on(lan) == ["alpha", "beta"]
 
 
-# --- the devices file ---------------------------------------------------
+# --- shares, on the machine the command is typed on ------------------------
+
+WITH_A_SLOT = {"mountpoints": {"alpha": ["films"]}}
 
 
-def test_a_missing_devices_file_is_an_error_that_names_it(nas, lan, tmp_path):
-    status, _, err = nas("wake", file=tmp_path / "gone.json")
-    assert status == 2
-    assert "gone.json" in err
+def test_off_says_which_shares_it_unmounted_first(nas, lan, here, devices_file):
+    lan.on("alpha")
+    here.fstab = {"/mnt/films": "alpha"}
+    here.mounted = {"/mnt/films"}
+    status, out, _ = nas("off", "alpha", file=devices_file(**WITH_A_SLOT),
+                         mounts_env="FILMS_MOUNTPOINT=/mnt/films\n")
+    assert status == 0
+    assert here.mounted == set() and not lan.box("alpha").on
+    assert "unmounted films" in out
+
+
+def test_off_leaves_on_a_box_whose_share_will_not_unmount(nas, lan, here, devices_file):
+    lan.on("alpha", "beta")
+    here.fstab = {"/mnt/films": "alpha"}
+    here.mounted = {"/mnt/films"}
+    here.busy = {"/mnt/films"}
+    status, _, err = nas("off", file=devices_file(**WITH_A_SLOT),
+                         mounts_env="FILMS_MOUNTPOINT=/mnt/films\n")
+    assert status == 1
+    assert on(lan) == ["alpha"]
+    assert "alpha" in err and "busy" in err
+
+
+# --- the API ----------------------------------------------------------------
+
+
+def unreachable(method, url, body, timeout):
+    raise ApiError(f"could not reach the API at {API}: no route to host")
+
+
+@pytest.mark.parametrize("command", ["wake", "off"])
+def test_an_api_that_cannot_be_reached_is_an_error_that_says_so(nas, lan, command):
+    lan.on("beta")
+    status, _, err = nas(command, send=unreachable)
+    assert status == 1
+    assert "could not reach the API at http://animal.test/nas" in err
+    assert on(lan) == ["beta"]
+
+
+@pytest.mark.parametrize("command", ["wake", "off"])
+def test_a_key_the_api_does_not_know_is_an_error_and_nothing_is_done(nas, lan, api_keys, command):
+    lan.on("beta")
+    status, _, err = nas(command, key=api_keys.stranger)
+    assert status == 1
+    assert "refused" in err
+    assert on(lan) == ["beta"]
+
+
+def test_without_a_key_to_sign_with_the_key_is_named(nas, lan, tmp_path):
+    status, _, err = nas("wake", "alpha", key=tmp_path / "no-such-key")
+    assert status == 1
+    assert "no-such-key" in err
     assert on(lan) == []
 
 
-def test_the_devices_file_is_looked_for_beside_the_credentials_files(lan, devices_file, tmp_path):
-    home = tmp_path / "home"
-    (home / "mounts").mkdir(parents=True)
-    devices_file().rename(home / "mounts" / ".nas_devices.json")
-    out, err = io.StringIO(), io.StringIO()
-    status = main(["wake", "alpha"], lan=lan, out=out, err=err, environ={"HOME": str(home)})
-    assert status == 0
-    assert on(lan) == ["alpha"]
+def test_the_command_does_nothing_on_the_network_it_is_on(nas, lan, here):
+    lan.on("beta")
+    nas("wake")
+    nas("off")
+    assert here.wire == []
 
 
 def test_with_no_command_the_usage_is_shown(nas):
@@ -138,53 +198,62 @@ def test_with_no_command_the_usage_is_shown(nas):
     assert "wake" in err and "off" in err and "status" in err
 
 
-def home_with(tmp_path, devices, mounts_env=None):
-    home = tmp_path / "home"
-    (home / "mounts").mkdir(parents=True)
-    (home / "mounts" / ".nas_devices.json").write_text(devices)
-    if mounts_env is not None:
-        (home / ".config" / "nixos").mkdir(parents=True)
-        (home / ".config" / "nixos" / "mounts.env").write_text(mounts_env)
-    return {"HOME": str(home)}
-
-
-DEVICES_WITH_A_SLOT = (
-    '{"mac_addresses": {"alpha": "02:00:00:00:00:0a"}, "mountpoints": {"alpha": ["films"]}}')
-
-
-def test_off_says_which_shares_it_unmounted_first(lan, tmp_path):
-    lan.on("alpha")
-    lan.fstab = {"/mnt/films": "alpha"}
-    lan.mounted = {"/mnt/films"}
-    environ = home_with(tmp_path, DEVICES_WITH_A_SLOT, "FILMS_MOUNTPOINT=/mnt/films\n")
-    out, err = io.StringIO(), io.StringIO()
-    status = main(["off", "alpha"], lan=lan, out=out, err=err, environ=environ)
-    assert status == 0
-    assert lan.mounted == set() and not lan.box("alpha").on
-    assert "unmounted films" in out.getvalue()
-
-
 # --- what the commands are given to work with -------------------------------
 
 
-def test_slot_names_are_looked_up_in_the_private_mounts_file(lan, tmp_path):
-    environ = home_with(tmp_path, DEVICES_WITH_A_SLOT,
-                        "FILMS_MOUNTPOINT=/home/martin/mounts/shares/films\n")
-    nas = open_nas(environ, lan)
+def home_with(tmp_path, api_keys, mounts_env=None):
+    home = tmp_path / "home"
+    home.mkdir()
+    if mounts_env is not None:
+        (home / ".config" / "nixos").mkdir(parents=True)
+        (home / ".config" / "nixos" / "mounts.env").write_text(mounts_env)
+    return {"HOME": str(home), "NAS_API": API, "NAS_API_KEY": str(api_keys.known)}
+
+
+@pytest.fixture
+def api_with_a_slot(serve, devices_file):
+    return serve(load(devices_file(**WITH_A_SLOT)))
+
+
+def test_slot_names_are_looked_up_in_the_private_mounts_file(here, tmp_path, api_keys, api_with_a_slot):
+    environ = home_with(tmp_path, api_keys, "FILMS_MOUNTPOINT=/home/martin/mounts/shares/films\n")
+    nas = open_nas(environ, here, api_with_a_slot)
     assert [share.path for share in nas.shares(nas.boxes[0])] == [
         "/home/martin/mounts/shares/films"]
 
 
-def test_a_machine_without_the_private_mounts_file_still_has_its_boxes(lan, tmp_path):
-    nas = open_nas(home_with(tmp_path, DEVICES_WITH_A_SLOT), lan)
-    assert [box.name for box in nas.boxes] == ["alpha"]
+def test_a_machine_without_the_private_mounts_file_still_has_its_boxes(here, tmp_path, api_keys,
+                                                                        api_with_a_slot):
+    nas = open_nas(home_with(tmp_path, api_keys), here, api_with_a_slot)
+    assert [box.name for box in nas.boxes] == list(EVERY)
     assert [share.path for share in nas.shares(nas.boxes[0])] == [None]
 
 
-def test_the_private_mounts_file_can_be_somewhere_else(lan, tmp_path):
-    environ = home_with(tmp_path, DEVICES_WITH_A_SLOT)
+def test_the_private_mounts_file_can_be_somewhere_else(here, tmp_path, api_keys, api_with_a_slot):
+    environ = home_with(tmp_path, api_keys)
     elsewhere = tmp_path / "elsewhere.env"
     elsewhere.write_text("FILMS_MOUNTPOINT=/mnt/films\n")
     environ["NAS_MOUNTS_FILE"] = str(elsewhere)
-    nas = open_nas(environ, lan)
+    nas = open_nas(environ, here, api_with_a_slot)
     assert [share.path for share in nas.shares(nas.boxes[0])] == ["/mnt/films"]
+
+
+def test_the_api_is_on_animal_unless_told_otherwise(here, tmp_path, api_keys):
+    asked = []
+
+    def send(method, url, body, timeout):
+        asked.append(url)
+        return 200, b'{"boxes": []}'
+
+    environ = home_with(tmp_path, api_keys)
+    del environ["NAS_API"]
+    open_nas(environ, here, send)
+    assert asked == ["http://animal/nas/boxes"]
+
+
+def test_requests_are_signed_with_the_post_quantum_key_unless_told_otherwise(here, tmp_path, api_keys,
+                                                                             api_with_a_slot):
+    environ = home_with(tmp_path, api_keys)
+    del environ["NAS_API_KEY"]
+    nas = open_nas(environ, here, api_with_a_slot)
+    assert str(nas.api.key) == str(tmp_path / "home" / ".ssh" / "id_mldsa44_ed25519")

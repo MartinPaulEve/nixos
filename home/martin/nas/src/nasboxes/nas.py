@@ -247,16 +247,18 @@ class Nas:
             shares.append(Share(name, path, path is not None and path.rstrip("/") in mounted))
         return shares
 
-    def mount(self, box):
+    def mount(self, box, on=None):
         """Mount each of the box's shares that is not mounted yet.
 
         Each is mounted as /etc/fstab has it (`mount <mountpoint>`), which
         the `user` option there lets martin do. Nothing is tried while the
         box does not answer: a mount of a share whose server is not there
-        only waits a long time to fail.
+        only waits a long time to fail. `on` says whether it does, for a
+        machine that has found that out some other way than by pinging it.
         """
         wanted = [share for share in self.shares(box) if not share.mounted]
-        on = bool(wanted) and self.answering([box])[box.name]
+        if on is None:
+            on = bool(wanted) and self.answering([box])[box.name]
         done, failed = [], []
         for share in wanted:
             if share.path is None:

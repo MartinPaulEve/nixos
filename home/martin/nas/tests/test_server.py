@@ -7,9 +7,9 @@ import shutil
 import pytest
 from conftest import ADDRESSES, MACS
 from nasboxes.auth import Verifier, sign
-from nasboxes.devices import Box
+from nasboxes.devices import Box, DevicesError
 from nasboxes.nas import Nas
-from nasboxes.server import create_app
+from nasboxes.server import create_app, nas_here
 from starlette.testclient import TestClient
 
 pytestmark = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="needs ssh-keygen")
@@ -360,3 +360,59 @@ def test_a_box_is_not_shut_down_while_its_shares_cannot_be_looked_at(act, helple
 def test_looking_at_the_boxes_does_not_need_the_mount_helper(api, helpless):
     helpless.on("alpha")
     assert api.get("/boxes/status").json()["statuses"]["alpha"]["on"] is True
+
+
+# --- what the API is given to work with -----------------------------------
+
+DEVICES_WITH_A_SLOT = (
+    '{"mac_addresses": {"alpha": "02:00:00:00:00:0a"}, "mountpoints": {"alpha": ["films"]}}')
+
+
+def home_with(tmp_path, devices, mounts_env=None):
+    home = tmp_path / "home"
+    (home / "mounts").mkdir(parents=True)
+    (home / "mounts" / ".nas_devices.json").write_text(devices)
+    if mounts_env is not None:
+        (home / ".config" / "nixos").mkdir(parents=True)
+        (home / ".config" / "nixos" / "mounts.env").write_text(mounts_env)
+    return {"HOME": str(home)}
+
+
+def test_the_devices_file_is_looked_for_beside_the_credentials_files(lan, tmp_path):
+    nas = nas_here(home_with(tmp_path, DEVICES_WITH_A_SLOT), lan)
+    assert [(box.name, box.mac) for box in nas.boxes] == [("alpha", "02:00:00:00:00:0a")]
+
+
+def test_the_devices_file_can_be_somewhere_else(lan, devices_file):
+    nas = nas_here({"HOME": "/nowhere", "NAS_DEVICES_FILE": str(devices_file())}, lan)
+    assert [box.name for box in nas.boxes] == list(EVERY)
+
+
+def test_a_missing_devices_file_is_an_error_that_names_it(lan, tmp_path):
+    with pytest.raises(DevicesError, match="gone.json"):
+        nas_here({"HOME": str(tmp_path), "NAS_DEVICES_FILE": str(tmp_path / "gone.json")}, lan)
+
+
+def test_slot_names_are_looked_up_in_the_private_mounts_file(lan, tmp_path):
+    environ = home_with(tmp_path, DEVICES_WITH_A_SLOT, "FILMS_MOUNTPOINT=/mnt/films\n")
+    nas = nas_here(environ, lan)
+    assert [share.path for share in nas.shares(nas.boxes[0])] == ["/mnt/films"]
+
+
+def test_the_private_mounts_file_can_be_somewhere_else(lan, tmp_path):
+    environ = home_with(tmp_path, DEVICES_WITH_A_SLOT)
+    (tmp_path / "elsewhere.env").write_text("FILMS_MOUNTPOINT=/mnt/films\n")
+    environ["NAS_MOUNTS_FILE"] = str(tmp_path / "elsewhere.env")
+    nas = nas_here(environ, lan)
+    assert [share.path for share in nas.shares(nas.boxes[0])] == ["/mnt/films"]
+
+
+def test_with_a_mount_helper_named_mounting_is_asked_of_it(lan, tmp_path):
+    environ = home_with(tmp_path, DEVICES_WITH_A_SLOT, "FILMS_MOUNTPOINT=/mnt/films\n")
+    environ["NAS_MOUNT_SOCKET"] = str(tmp_path / "nothing-here.socket")
+    lan.on("alpha")
+    lan.fstab = {"/mnt/films": "alpha"}
+    nas = nas_here(environ, lan)
+    with pytest.raises(OSError, match="helper"):
+        nas.shares(nas.boxes[0])
+    assert lan.mounted == set()

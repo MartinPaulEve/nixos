@@ -3,30 +3,34 @@
 # that run it (home/martin/functions/naswake.fish, nasoff.fish and
 # nasstatus.fish).
 #
-# The program's own tests come first: they try all of it against a made-up
-# network (home/martin/nas/tests/fakelan.py), so no box is woken or shut
-# down and nothing leaves this machine.
+# The program's own tests come first: they try all of it — the commands, the
+# API they ask and what the API does — against a made-up network
+# (home/martin/nas/tests/fakelan.py), so no box is woken or shut down and
+# nothing leaves this machine.
 #
 # Then each function is run as it will be once installed: in a fish with no
 # configuration of its own, in a home directory that has the program where
 # Home Manager puts it — read-only, as a copy in the Nix store is — and from
 # a directory that is some other Python project, which must make no
-# difference. They are only asked for things that send nothing: their help,
-# and a box that is not in the devices file.
+# difference. The API they ask is a real one, started here on a port of this
+# machine with a made-up devices file. They are only asked for things that
+# send nothing: their help, a box that is not in the devices file, and an
+# API that is not there.
 #
 #   tests/nas_test.sh
 #
-# Needs fish and uv, and the network the first time, for uv to fetch what
-# the program is built on.
+# Needs fish, uv and curl, and the network the first time, for uv to fetch
+# what the program is built on.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 PROGRAM="$REPO/home/martin/nas"
 FUNCTIONS="$REPO/home/martin/functions"
 WORK="$(mktemp -d)"
-trap 'chmod -R u+w "$WORK"; rm -rf "$WORK"' EXIT
+API_PID=""
+trap '[ -n "$API_PID" ] && kill "$API_PID" 2> /dev/null; chmod -R u+w "$WORK"; rm -rf "$WORK"' EXIT
 
-for tool in fish uv; do
+for tool in fish uv curl; do
   command -v "$tool" > /dev/null || { echo "error: $tool is needed to run these tests" >&2; exit 2; }
 done
 
@@ -66,10 +70,31 @@ UV_CACHE="$(uv cache dir)"
 UV_PYTHONS="$(uv python dir)"
 
 FAKE_HOME="$WORK/home"
-mkdir -p "$FAKE_HOME/mounts" "$FAKE_HOME/.local/share/nasboxes" "$WORK/elsewhere"
-cat > "$FAKE_HOME/mounts/.nas_devices.json" <<'JSON'
+mkdir -p "$FAKE_HOME/.local/share/nasboxes" "$WORK/elsewhere" "$WORK/api"
+
+# The API, as the machine on the boxes' network runs it: with the devices
+# file, and a list of the keys that may act which has nobody in it.
+cat > "$WORK/api/nas_devices.json" <<'JSON'
 { "mac_addresses": { "attic": "02:00:00:00:00:01", "cellar": "02:00:00:00:00:02" } }
 JSON
+: > "$WORK/api/signers"
+PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+API="http://127.0.0.1:$PORT"
+(cd "$PROGRAM" && exec env UV_PROJECT_ENVIRONMENT="$TEST_VENV" PYTHONDONTWRITEBYTECODE=1 \
+  NAS_DEVICES_FILE="$WORK/api/nas_devices.json" NAS_MOUNTS_FILE="$WORK/api/none.env" \
+  NAS_API_SIGNERS="$WORK/api/signers" NAS_API_LISTEN="127.0.0.1:$PORT" \
+  uv run --quiet --frozen python -m nasboxes.server > "$WORK/api.log" 2>&1) &
+API_PID=$!
+for _ in $(seq 50); do
+  curl --silent --fail --max-time 2 "$API/boxes" > /dev/null 2>&1 && break
+  sleep 0.2
+done
+if curl --silent --fail --max-time 2 "$API/boxes" | grep -q attic; then
+  ok "the API starts and lists the boxes in its devices file"
+else
+  fail "the API starts and lists the boxes in its devices file"
+  cat "$WORK/api.log"
+fi
 # The program as Home Manager installs it, if it installs it at all.
 for part in pyproject.toml uv.lock src; do
   [ -e "$PROGRAM/$part" ] && cp -r "$PROGRAM/$part" "$FAKE_HOME/.local/share/nasboxes/"
@@ -90,7 +115,7 @@ echo "3.8" > "$WORK/elsewhere/.python-version"
 run() {
   local name="$1"
   shift
-  OUT="$(cd "$WORK/elsewhere" && env -i HOME="$FAKE_HOME" PATH="$PATH" \
+  OUT="$(cd "$WORK/elsewhere" && env -i HOME="$FAKE_HOME" PATH="$PATH" NAS_API="$API" \
     UV_CACHE_DIR="$UV_CACHE" UV_PYTHON_INSTALL_DIR="$UV_PYTHONS" \
     VIRTUAL_ENV="$WORK/elsewhere/.venv" \
     fish --no-config -c 'source $argv[1]; $argv[2..]' \
@@ -118,16 +143,25 @@ contains "nasstatus is the status screen" "$OUT" "shut down"
 run naswake attic basement loft
 check "naswake refuses a box that is not in the devices file" "$RC" 2
 contains "naswake names the boxes it was given and does not know" "$ERR" "basement, loft"
-contains "naswake reads the devices file in ~/mounts" "$ERR" "attic, cellar"
+contains "naswake knows the boxes the API has" "$ERR" "attic, cellar"
 
 run nasoff basement
 check "nasoff refuses a box that is not in the devices file" "$RC" 2
 contains "nasoff names the box it was given and does not know" "$ERR" "basement"
 
-rm -f "$FAKE_HOME/mounts/.nas_devices.json"
-run naswake
-check "naswake with no devices file fails" "$RC" 2
-contains "naswake says where the devices file should be" "$ERR" "$FAKE_HOME/mounts/.nas_devices.json"
+# Nobody may act: the list of keys is empty, and this home has no key anyway.
+run naswake attic
+check "naswake without a key to sign with fails" "$RC" 1
+contains "naswake names the key it has not got" "$ERR" "$FAKE_HOME/.ssh/id_mldsa44_ed25519"
+
+kill "$API_PID" 2> /dev/null
+wait "$API_PID" 2> /dev/null
+API_PID=""
+for name in naswake nasoff nasstatus; do
+  run "$name"
+  check "$name fails while the API is not there" "$RC" 1
+  contains "$name says that the API could not be reached" "$ERR" "could not reach the API at $API"
+done
 
 echo
 if [ "$fails" -ne 0 ]; then

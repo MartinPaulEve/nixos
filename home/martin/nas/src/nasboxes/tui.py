@@ -14,9 +14,10 @@ at in full again only if the ping says it has come on or gone off since its
 row was last filled in. Either way, how many of each box's shares are
 mounted is read afresh: that is a look at this machine, not at the network.
 
-Looking at the boxes, waking one and shutting one down all wait on the
-network, so each runs on a thread of its own and hands what it found back
-to the screen; the screen itself never waits.
+Looking at the boxes, waking one and shutting one down are all asked of the
+API (client.py) and wait on the network, so each runs on a thread of its own
+and hands what it found back to the screen; the screen itself never waits.
+The shares are this machine's own: m and u mount and unmount them here.
 """
 
 from datetime import datetime
@@ -30,6 +31,7 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Header, Static
 
+from .client import ApiError
 from .nas import WakeError
 
 
@@ -152,7 +154,7 @@ class StatusApp(App):
                            if answering[box.name] != shown.get(box.name)]
                 statuses = self.nas.statuses(changed) if changed else {}
             shares = {box.name: self.nas.shares(box) for box in self.nas.boxes}
-        except (OSError, ValueError) as problem:  # the screen outlives a bad look
+        except (ApiError, OSError, ValueError) as problem:  # the screen outlives a bad look
             self.call_from_thread(self._looked, None, None, f"could not look: {problem}")
         else:
             self.call_from_thread(self._looked, statuses, shares, None)

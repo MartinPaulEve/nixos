@@ -45,6 +45,12 @@ from .nas import Nas, WakeError
 # has to carry comes near this.
 LARGEST_BODY = 64 * 1024
 LISTEN = "127.0.0.1:8377"
+# Beside the credentials files of the shares the boxes serve.
+DEVICES_FILE = "mounts/.nas_devices.json"
+# The machine's private mounts file, which says where each share is mounted
+# (modules/nixos/cifs-shares). A slot name in the devices file is looked up
+# in it.
+MOUNTS_FILE = ".config/nixos/mounts.env"
 
 
 def _wake(nas, box):
@@ -157,25 +163,36 @@ def create_app(nas, verifier):
     return app
 
 
+def nas_here(environ, lan=None):
+    """The boxes, and this machine's part in them, as the environment says.
+
+    $NAS_DEVICES_FILE is the devices file and $NAS_MOUNTS_FILE this
+    machine's private mounts file; left out, they are where they are in
+    martin's home directory. $NAS_MOUNT_SOCKET, if set, is the socket of the
+    helper that mounts on the host (hostmounts.py), for when this is in a
+    container.
+    """
+    home = environ.get("HOME", "")
+    devices = environ.get("NAS_DEVICES_FILE") or os.path.join(home, DEVICES_FILE)
+    mounts = environ.get("NAS_MOUNTS_FILE") or os.path.join(home, MOUNTS_FILE)
+    lan = Lan() if lan is None else lan
+    if environ.get("NAS_MOUNT_SOCKET"):
+        lan = OnHost(lan, environ["NAS_MOUNT_SOCKET"])
+    return Nas(load(devices), lan, slots=load_slots(mounts))
+
+
 def run():
     """Serve the API as the environment says to.
 
-    $NAS_DEVICES_FILE and $NAS_MOUNTS_FILE are the devices file and this
-    machine's private mounts file; $NAS_API_SIGNERS is the file of SSH keys
-    that may make something happen; $NAS_API_LISTEN is the address and port
-    to listen on. $NAS_MOUNT_SOCKET, if set, is the socket of the helper
-    that mounts on the host (hostmounts.py), for when this is in a container.
+    $NAS_API_SIGNERS is the file of SSH keys that may make something
+    happen, and $NAS_API_LISTEN the address and port to listen on. The rest
+    is as for nas_here.
     """
     import uvicorn  # not needed by anything that only builds the app
 
     environ = os.environ
-    lan = Lan()
-    if environ.get("NAS_MOUNT_SOCKET"):
-        lan = OnHost(lan, environ["NAS_MOUNT_SOCKET"])
-    nas = Nas(load(environ["NAS_DEVICES_FILE"]), lan,
-              slots=load_slots(environ.get("NAS_MOUNTS_FILE", "")))
     host, _, port = environ.get("NAS_API_LISTEN", LISTEN).rpartition(":")
-    uvicorn.run(create_app(nas, Verifier(environ["NAS_API_SIGNERS"])),
+    uvicorn.run(create_app(nas_here(environ), Verifier(environ["NAS_API_SIGNERS"])),
                 host=host, port=int(port), log_level="info")
 
 

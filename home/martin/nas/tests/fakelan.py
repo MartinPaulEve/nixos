@@ -124,6 +124,10 @@ class FakeLan:
     left_hanging: set = field(default_factory=set)
     busy: set = field(default_factory=set)
     refuses: dict = field(default_factory=dict)
+    # Set, this machine is somewhere else: nothing it sends reaches the
+    # boxes' own network, and nothing there answers it. It can still mount
+    # their shares, which it reaches some other way (over Tailscale).
+    away: bool = False
 
     # --- what the tests ask of it -------------------------------------
 
@@ -145,7 +149,7 @@ class FakeLan:
 
     def neighbours_json(self):
         entries = []
-        for box in self.boxes.values():
+        for box in ([] if self.away else self.boxes.values()):
             if box.on and box.heard:
                 state = "REACHABLE"
             elif not box.on and box.lingers:
@@ -177,6 +181,8 @@ class FakeLan:
         if self.unreachable:
             raise OSError(101, self.unreachable)
         self.wire.append((address, port, data))
+        if self.away:
+            return
         for network in self._up_networks():
             if address == str(network.broadcast_address):
                 for box in self.boxes.values():
@@ -301,7 +307,7 @@ class FakeLan:
         return "eth0"
 
     def _box_at(self, address):
-        for box in self.boxes.values():
+        for box in ([] if self.away else self.boxes.values()):
             if box.on and box.address == address:
                 return box
         return None
