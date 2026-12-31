@@ -3,9 +3,9 @@
 #
 #   naswake [name...]    wake boxes by Wake-on-LAN (all of them if none named)
 #   nasoff [name...]     shut boxes down over ssh (likewise)
-#   nasstatus            a screen showing which are on; w wakes the selected
-#                        box, s shuts it down, m mounts its shares and u
-#                        unmounts them
+#   nasstatus            a screen showing what the API knows of each box;
+#                        w wakes the selected box, s shuts it down, m mounts
+#                        its shares on animal and u unmounts them
 #
 # Those three are fish functions (./functions, installed by fish.nix), and
 # each runs the program in ./nas with uv, as martin: nothing here needs
@@ -17,8 +17,8 @@
 # over the tailnet, and work the same on every machine: http://animal/nas.
 # A request that makes something happen is signed with the machine's SSH
 # key for logging in to animal, ~/.ssh/id_mldsa44_ed25519; there is no
-# password to keep. What a command does do itself is mount and unmount
-# shares, which are the business of the machine it is typed on.
+# password to keep. The one thing a command does itself is unmount its own
+# machine's shares of a box before asking for the box to be shut down.
 #
 # The boxes are listed in ./nas/nas_devices.json:
 #

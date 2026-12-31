@@ -927,24 +927,34 @@ naswake lg      # wake the box called lg by Wake-on-LAN
 naswake         # wake all of them
 nasoff lg       # shut lg down over ssh
 nasoff          # shut all of them down
-nasstatus       # a screen showing which are on
+nasstatus       # a screen showing what the API knows of each
 ```
 
-`nasstatus` has a row for each box. `w` wakes the selected box, `s` shuts it
-down (it asks first), `m` mounts its shares and `u` unmounts them, `r` looks
-again at once and `q` quits. Left alone it
-keeps itself up to date every 15 seconds, by ping only: a box's ssh port is
-tried when the screen opens, for `r`, and when a ping shows the box has come
-on or gone off since its row was filled in, and not otherwise.
+`nasstatus` has a row for each box: whether it is on, its address on the
+home network, whether its ssh port answers and how many of its shares are
+mounted on `animal`. `w` wakes the selected box, `s` shuts it down (it asks
+first), `m` mounts its shares on `animal` and `u` unmounts them, `r` looks
+again at once and `q` quits.
 
 Waking a box, finding it and logging in to it all happen on the home
 network, and `animal` is the machine that is on it. So the commands do none
 of that themselves: they ask an API on `animal`, over the tailnet, and it
 does the work. They therefore behave the same on every machine, `animal`
 included, and need `animal` to be up and reachable; if it is not, they say
-that the API could not be reached and do nothing. The one thing a command
-does itself is mount and unmount shares, which belong to the machine it is
-typed on (below).
+that the API could not be reached and do nothing.
+
+The screen finds nothing out for itself either. The API keeps every column
+up to date, whether or not a screen is open:
+
+- every 15 seconds it pings each box and reads what is mounted. A box's ssh
+  port is tried only when a ping shows the box has come on or gone off, and
+  not otherwise;
+- after anything is done to a box (a wake, a shutdown, a mount) it looks
+  again before it next answers;
+- `r` has it look at every box in full, ssh ports and all.
+
+The screen asks the API what it knows every five seconds, and shows that
+with the time the API last looked. Asking sends nothing to the boxes.
 
 ### The boxes
 
@@ -963,8 +973,14 @@ from. `ip_addresses` gives a box's address on the home network, which is
 where it is looked for and logged in to. A box left out of it is found by its
 MAC address instead: the API looks the address up in the kernel's
 neighbour table, after sending one packet to every address on the network if
-the box is not in it yet. A Tailscale address is refused there, since the
-point is to reach the boxes without Tailscale.
+the box is not in it yet. That search is hundreds of packets, so keeping
+itself up to date the API makes it only every five minutes, and in between
+tries the address the box last answered at (believing an answer only if it
+comes from the box's own MAC address). A box that has never been found
+since `animal` started, or that comes back at a new address, can therefore
+take up to five minutes to show as on; `r` searches at once. A box with an
+address in the file is not searched for at all. A Tailscale address is
+refused there, since the point is to reach the boxes without Tailscale.
 
 The API reads the file; the commands get the list from the API. So a change
 to it takes effect when `animal` is rebuilt, for every machine at once. Home
@@ -981,12 +997,14 @@ instead, for a mount that is not one of those. Each share is mounted with
 `mount <mountpoint>` and so has to be in `/etc/fstab` with the `user` option,
 as the CIFS shares are.
 
-`m` and `u` mount and unmount on the machine the screen is on, and the
-Mounted column counts that machine's. Nothing is mounted from a box that is
-not on, and `u` works whether it is on or not. Shutting a box down, from the
-screen or with `nasoff`, unmounts its shares first, so that none is left
-pointing at a server that has gone: here, and then on `animal`, which may
-have them mounted too. If one will not unmount on either, the box is left on.
+`m` and `u` mount and unmount on `animal`, wherever the screen is, and the
+Mounted column counts `animal`'s; the shares of the machine the screen is on
+are mounted there by hand (`mount <mountpoint>`). Nothing is mounted from a
+box that is not on, and `u` works whether it is on or not. Shutting a box
+down, from the screen or with `nasoff`, unmounts its shares first, so that
+none is left pointing at a server that has gone: on the machine the command
+is typed on, and then on `animal`. If one will not unmount on either, the
+box is left on.
 
 ### The API
 
@@ -998,9 +1016,9 @@ from `animal` itself and from the tailnet, and from nowhere else.
 
 | | |
 | --- | --- |
-| `GET /boxes` | the boxes, as the devices file has them |
-| `GET /boxes/status` | which are on, at what address, and whether ssh answers (`?probe=ping`: by ping alone; `?name=lg&name=sh`: only these) |
-| `GET /boxes/shares` | which of `animal`'s own shares of each box are mounted |
+| `GET /boxes` | the boxes as the devices file has them, and with each what the API last saw of it: `on`, `local_address`, `ssh` and its `shares` on `animal` with whether each is mounted. `as_of` is when it looked. Answered from what it knows; `?look=full` looks again first |
+| `GET /boxes/status` | which are on, at what address, and whether ssh answers, found out there and then (`?probe=ping`: by ping alone; `?name=lg&name=sh`: only these) |
+| `GET /boxes/shares` | which of `animal`'s own shares of each box are mounted, likewise |
 | `POST /boxes/{name}/wake` | send the box's wake-up packet |
 | `POST /boxes/{name}/shutdown` | unmount `animal`'s shares of it, then log in and shut it down |
 | `POST /boxes/{name}/mount` | mount its shares on `animal` |

@@ -13,9 +13,11 @@
 # Home Manager puts it — read-only, as a copy in the Nix store is — and from
 # a directory that is some other Python project, which must make no
 # difference. The API they ask is a real one, started here on a port of this
-# machine with a made-up devices file. They are only asked for things that
-# send nothing: their help, a box that is not in the devices file, and an
-# API that is not there.
+# machine with a made-up devices file. A running API looks at its boxes all
+# the time, so the made-up ones are given addresses on this machine itself:
+# what it sends to them goes nowhere else. The functions are only asked for
+# things that send nothing: their help, a box that is not in the devices
+# file, and an API that is not there.
 #
 #   tests/nas_test.sh
 #
@@ -75,7 +77,8 @@ mkdir -p "$FAKE_HOME/.local/share/nasboxes" "$WORK/elsewhere" "$WORK/api"
 # The API, as the machine on the boxes' network runs it: with the devices
 # file, and a list of the keys that may act which has nobody in it.
 cat > "$WORK/api/nas_devices.json" <<'JSON'
-{ "mac_addresses": { "attic": "02:00:00:00:00:01", "cellar": "02:00:00:00:00:02" } }
+{ "mac_addresses": { "attic": "02:00:00:00:00:01", "cellar": "02:00:00:00:00:02" },
+  "ip_addresses":  { "attic": "127.0.0.2", "cellar": "127.0.0.3" } }
 JSON
 : > "$WORK/api/signers"
 PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
@@ -94,6 +97,22 @@ if curl --silent --fail --max-time 2 "$API/boxes" | grep -q attic; then
 else
   fail "the API starts and lists the boxes in its devices file"
   cat "$WORK/api.log"
+fi
+# What the status screen shows of each box is the API's to know: it comes
+# with the list, with when the API last looked.
+ROWS="$(curl --silent --fail --max-time 10 "$API/boxes")"
+if python3 -c '
+import json, sys
+answer = json.loads(sys.argv[1])
+assert answer["as_of"] > 0
+for box in answer["boxes"]:
+    assert isinstance(box["on"], bool) and isinstance(box["ssh"], bool)
+    assert box["local_address"] == box["address"] and box["shares"] == []
+' "$ROWS" 2> "$WORK/rows.err"; then
+  ok "the API says what it knows of each box: its state, address, ssh and shares"
+else
+  fail "the API says what it knows of each box: its state, address, ssh and shares"
+  cat "$WORK/rows.err"; printf '%s\n' "$ROWS"
 fi
 # The program as Home Manager installs it, if it installs it at all.
 for part in pyproject.toml uv.lock src; do
