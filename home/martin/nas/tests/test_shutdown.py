@@ -21,6 +21,14 @@ def test_a_box_that_lets_the_login_power_it_off_goes_off(lan, login):
     assert not lan.box("alpha").on
 
 
+def test_a_login_that_may_only_run_shutdown_through_sudo_is_enough(lan):
+    # As on the real boxes: sudo lets the login run shutdown without a
+    # password, and nothing else.
+    lan.on("alpha").box("alpha").sudo_allows = ("shutdown",)
+    assert shut_down(lan, "alpha").result == "shutting-down"
+    assert not lan.box("alpha").on
+
+
 def test_only_the_box_named_goes_off(lan):
     lan.on("alpha", "beta", "gamma")
     shut_down(lan, "beta")

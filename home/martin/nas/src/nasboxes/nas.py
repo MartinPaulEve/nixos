@@ -24,14 +24,15 @@ LARGEST_SEARCHED = 1024
 SEARCH_EVERY = 30.0
 SEARCH_WAIT = 1.0
 
-# Printed by a login before it powers the box off, so that a connection the
+# Printed by a login before it shuts the box down, so that a connection the
 # shutdown itself cuts short can be told from one that never got in.
 REACHED = "nasboxes: logged in"
-# Run on the box. Root powers it off outright; anyone else needs sudo to let
-# them without asking for a password (-n: nothing here could type one).
+# Run on the box. Root shuts it down outright; anyone else needs sudo to let
+# them run shutdown without asking for a password (-n: nothing here could
+# type one, so sudo is to say so instead of asking).
 SHUTDOWN = (
     f'echo "{REACHED}"; '
-    'if [ "$(id -u)" -eq 0 ]; then poweroff; else sudo -n poweroff; fi'
+    'if [ "$(id -u)" -eq 0 ]; then shutdown -h now; else sudo -n shutdown -h now; fi'
 )
 
 
@@ -175,7 +176,7 @@ class Nas:
     # --- shut down ------------------------------------------------------
 
     def shut_down(self, box):
-        """Log in to the box at its local address and power it off."""
+        """Log in to the box at its local address and shut it down."""
         status = self.statuses([box])[box.name]
         if not status.on:
             return Outcome("already-off")

@@ -74,9 +74,13 @@ class FakeBox:
     # What its ssh port does while it is on: "open", "closed" (refuses the
     # connection) or "silent" (drops it; the box still answers a ping).
     ssh: str = "open"
-    # Who a login is: "root", "sudo" (may sudo without a password),
-    # "sudo-password" (sudo asks for one) or "denied" (no key gets in).
+    # Who a login is: "root", "sudo" (may run what sudo_allows through sudo
+    # without a password), "sudo-password" (sudo asks for one whatever is
+    # run) or "denied" (no key gets in).
     login: str = "sudo"
+    # The programs sudo lets a "sudo" login run without a password. Anything
+    # else and it asks for one.
+    sudo_allows: tuple = ("shutdown",)
     # Whether powering off cuts the connection before ssh hears how the
     # command ended.
     drops_connection: bool = False
@@ -261,10 +265,18 @@ class FakeLan:
         program("poweroff",
                 f'if [ -n "$FAKE_ROOT" ]; then : > "{powered_off}"; else\n'
                 '  echo "poweroff: must be superuser." >&2; exit 1\nfi\n')
+        program("shutdown",
+                'if [ -z "$FAKE_ROOT" ]; then echo "shutdown: must be superuser." >&2; exit 1; fi\n'
+                'if [ "$*" != "-h now" ]; then echo "shutdown: unknown arguments: $*" >&2; exit 1; fi\n'
+                f': > "{powered_off}"\n')
         if box.login == "sudo":
+            allowed = " ".join(box.sudo_allows)
             program("sudo",
                     'while [ "${1#-}" != "$1" ]; do shift; done\n'
-                    'FAKE_ROOT=1 "$@"\n')
+                    f'for allowed in {allowed}; do\n'
+                    '  if [ "$1" = "$allowed" ]; then FAKE_ROOT=1 "$@"; exit $?; fi\n'
+                    'done\n'
+                    'echo "sudo: a password is required" >&2; exit 1\n')
         elif box.login == "sudo-password":
             program("sudo", 'echo "sudo: a password is required" >&2; exit 1\n')
         else:

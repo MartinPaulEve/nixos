@@ -109,7 +109,7 @@ contains "naswake is the wake command" "$OUT" "Wake-on-LAN"
 
 run nasoff --help
 check "nasoff runs from another project's directory" "$RC" 0
-contains "nasoff is the shutdown command" "$OUT" "power them off"
+contains "nasoff is the shutdown command" "$OUT" "shut them down"
 
 run nasstatus --help
 check "nasstatus runs from another project's directory" "$RC" 0

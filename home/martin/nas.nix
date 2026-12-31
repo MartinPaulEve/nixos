@@ -28,8 +28,9 @@
 #
 # To shut a box down the program runs `ssh <name>`, so the user and key are
 # whatever ./ssh/config says for a host of that name, with the address
-# replaced by the local one. The login has to be root, or allowed to run
-# `sudo poweroff` without being asked for a password.
+# replaced by the local one. What it runs there is `sudo shutdown -h now`
+# (plain `shutdown -h now` for root), so the login has to be allowed to run
+# that through sudo without being asked for a password.
 { lib, ... }:
 
 {

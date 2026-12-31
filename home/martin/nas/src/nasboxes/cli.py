@@ -24,7 +24,7 @@ def _parser():
         description="Send a Wake-on-LAN packet to the boxes named, or to all of them.")
     off = commands.add_parser(
         "off", help="shut boxes down over ssh",
-        description="Log in to the boxes named, or to all of them, and power them off.")
+        description="Log in to the boxes named, or to all of them, and shut them down.")
     for command in (wake, off):
         command.add_argument("names", nargs="*", metavar="name",
                              help="a box in the devices file (default: every box)")
