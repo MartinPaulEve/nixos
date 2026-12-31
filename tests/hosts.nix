@@ -102,6 +102,9 @@ let
       "ollama"
       "ollama-model-loader"
       "ollama-preload"
+      # hosts/animal/traefik.nix, the proxy in front of this machine's APIs:
+      # a Docker Compose stack.
+      "traefik-stack"
     ];
   };
   # ...and the programs that come with such a service.

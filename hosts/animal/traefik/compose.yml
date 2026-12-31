@@ -1,0 +1,35 @@
+# The proxy in front of every API this machine serves: hosts/animal/traefik.nix
+# has the story, and runs this.
+name: traefik
+
+services:
+  traefik:
+    image: ${IMAGE}
+    # systemd restarts the stack as a whole (hosts/animal/compose-stacks.nix).
+    restart: "no"
+    # The machine's own network, not one of Docker's: its port is then an
+    # ordinary port of the machine, which the firewall decides about. A port
+    # published from a Docker network goes round the firewall.
+    network_mode: host
+    # Root, so as to read Docker's socket, but with nothing else of root's:
+    # no capabilities except binding port 80, no way to gain any, and
+    # nothing of its own it can write to.
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      # How it finds out which containers there are, and their labels.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    extra_hosts:
+      # Where to find a container that is on the machine's own network, as
+      # the NAS boxes' API is: here.
+      - "host.docker.internal:127.0.0.1"
+    command:
+      - --providers.docker=true
+      # Only containers that ask (traefik.enable=true) are served.
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+      - --log.level=INFO

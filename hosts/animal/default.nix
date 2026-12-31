@@ -38,6 +38,9 @@
     ./ollama.nix
     # Who may log in over SSH, and with what kind of key.
     ./ssh.nix
+    # Traefik, in a container: the way in to whatever APIs this machine
+    # serves from other containers, picked up by their labels.
+    ./traefik.nix
   ];
 
   # NVIDIA's open kernel module (required for the RTX 50 series) instead of
