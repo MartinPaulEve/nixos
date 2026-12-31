@@ -56,6 +56,19 @@ def test_a_slot_this_machine_has_no_mountpoint_for_is_nowhere(nas, lan):
         Share("films", FILMS, False), Share("music", None, False)]
 
 
+def test_the_shares_of_every_box_at_once(nas, lan):
+    lan.mounted = {MUSIC, PHOTOS}
+    assert nas.shares_of() == {
+        "alpha": [Share("films", FILMS, False), Share("music", MUSIC, True)],
+        "beta": [Share(PHOTOS, PHOTOS, True)],
+        "gamma": [],
+    }
+
+
+def test_the_shares_of_some_boxes(nas):
+    assert nas.shares_of([box(nas, "beta")]) == {"beta": [Share(PHOTOS, PHOTOS, False)]}
+
+
 # --- mount ----------------------------------------------------------------
 
 

@@ -3,6 +3,7 @@ network. Requests that make something happen are signed with keys made for
 the tests."""
 
 import shutil
+import time
 
 import pytest
 from conftest import ADDRESSES, MACS
@@ -21,8 +22,7 @@ PHOTOS = "/home/martin/mounts/my photos"
 ACTIONS = ("wake", "shutdown", "mount", "unmount")
 
 
-@pytest.fixture
-def api(lan, api_keys):
+def app_for(lan, api_keys, **settings):
     """The API in front of three boxes: alpha serves two shares, named by
     slot; beta one, by its path; gamma none."""
     lan.fstab = {FILMS: "alpha", MUSIC: "alpha", PHOTOS: "beta"}
@@ -32,7 +32,38 @@ def api(lan, api_keys):
         Box("gamma", MACS["gamma"], ADDRESSES["gamma"]),
     ]
     nas = Nas(boxes, lan, slots={"films": FILMS, "music": MUSIC})
-    return TestClient(create_app(nas, Verifier(api_keys.signers)), raise_server_exceptions=False)
+    return create_app(nas, Verifier(api_keys.signers), **settings)
+
+
+@pytest.fixture
+def api(lan, api_keys):
+    """The API, asked. It is not running here: nothing happens in it
+    between one request and the next."""
+    return TestClient(app_for(lan, api_keys), raise_server_exceptions=False)
+
+
+@pytest.fixture
+def running(lan, api_keys):
+    """The API as it runs: started, and looking at the boxes on its own
+    every so often (here, very often)."""
+    with TestClient(app_for(lan, api_keys, refresh_every=0.05)) as client:
+        yield client
+
+
+def rows(api, **params):
+    """What GET /boxes says of each box, by name."""
+    answer = api.get("/boxes", params=params)
+    assert answer.status_code == 200
+    return {box["name"]: box for box in answer.json()["boxes"]}
+
+
+def eventually(holds, within=5.0):
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        if holds():
+            return True
+        time.sleep(0.02)
+    return holds()
 
 
 @pytest.fixture
@@ -53,7 +84,9 @@ def on(lan):
 def test_the_boxes_are_listed_as_the_devices_file_has_them(api):
     answer = api.get("/boxes")
     assert answer.status_code == 200
-    assert answer.json()["boxes"] == [
+    listed = [{key: box[key] for key in ("name", "mac", "address", "mountpoints")}
+              for box in answer.json()["boxes"]]
+    assert listed == [
         {"name": "alpha", "mac": MACS["alpha"], "address": ADDRESSES["alpha"],
          "mountpoints": ["films", "music"]},
         {"name": "beta", "mac": MACS["beta"], "address": ADDRESSES["beta"],
@@ -61,6 +94,133 @@ def test_the_boxes_are_listed_as_the_devices_file_has_them(api):
         {"name": "gamma", "mac": MACS["gamma"], "address": ADDRESSES["gamma"],
          "mountpoints": []},
     ]
+
+
+# --- what the status screen shows of each box, kept by the API -------------
+
+
+def test_each_box_comes_with_its_state_its_local_address_and_whether_ssh_answers(api, lan):
+    lan.on("alpha", "beta").box("beta").ssh = "closed"
+    found = rows(api)
+    assert [(box["on"], box["local_address"], box["ssh"]) for box in found.values()] == [
+        (True, ADDRESSES["alpha"], True),
+        (True, ADDRESSES["beta"], False),
+        (False, ADDRESSES["gamma"], False),
+    ]
+
+
+def test_each_box_comes_with_which_of_its_shares_are_mounted(api, lan):
+    lan.mounted = {MUSIC}
+    found = rows(api)
+    assert found["alpha"]["shares"] == [
+        {"name": "films", "known": True, "mounted": False},
+        {"name": "music", "known": True, "mounted": True}]
+    assert found["beta"]["shares"] == [{"name": PHOTOS, "known": True, "mounted": False}]
+    assert found["gamma"]["shares"] == []
+
+
+def test_a_box_found_by_its_mac_address_comes_with_the_address_it_was_found_at(lan, api_keys):
+    lan.on("beta")
+    nas = Nas([Box(name, MACS[name]) for name in EVERY], lan)
+    api = TestClient(create_app(nas, Verifier(api_keys.signers)))
+    found = rows(api)
+    assert found["beta"]["address"] is None
+    assert found["beta"]["local_address"] == ADDRESSES["beta"]
+    assert found["alpha"]["local_address"] is None
+
+
+def test_the_answer_says_when_the_boxes_were_last_looked_at(api):
+    before = time.time()
+    as_of = api.get("/boxes").json()["as_of"]
+    assert before <= as_of <= time.time()
+
+
+def test_asking_does_not_make_the_api_look_again(api, lan):
+    lan.on("alpha")
+    rows(api)
+    looked = (lan.box("alpha").pings, lan.box("alpha").ssh_connections)
+    as_of = api.get("/boxes").json()["as_of"]
+    lan.on("beta")
+    for _ in range(3):
+        found = rows(api)
+    # It says what it last saw, and has asked nothing more of the boxes.
+    assert found["beta"]["on"] is False
+    assert (lan.box("alpha").pings, lan.box("alpha").ssh_connections) == looked
+    assert api.get("/boxes").json()["as_of"] == as_of
+
+
+def test_it_can_be_asked_to_look_again_now(api, lan):
+    rows(api)
+    lan.on("beta")
+    lan.mounted = {FILMS}
+    found = rows(api, look="full")
+    assert (found["beta"]["on"], found["beta"]["ssh"]) == (True, True)
+    assert found["alpha"]["shares"][0]["mounted"] is True
+
+
+def test_looking_some_other_way_is_a_bad_request(api):
+    assert api.get("/boxes", params={"look": "sideways"}).status_code in (400, 422)
+
+
+def test_left_running_it_notices_a_box_coming_on_without_being_asked_to_look(running, lan):
+    assert rows(running)["alpha"]["on"] is False
+    lan.on("alpha")
+    assert eventually(lambda: rows(running)["alpha"]["on"])
+    # The rest of what it knows of the box is brought up to date with it.
+    assert eventually(lambda: rows(running)["alpha"]["ssh"])
+    assert rows(running)["alpha"]["local_address"] == ADDRESSES["alpha"]
+
+
+def test_left_running_it_notices_a_box_going_off(running, lan):
+    lan.on("alpha", "beta")
+    assert eventually(lambda: rows(running)["beta"]["on"])
+    lan.box("beta").on = False
+    assert eventually(lambda: not rows(running)["beta"]["on"])
+    assert rows(running)["beta"]["ssh"] is False
+    assert rows(running)["alpha"]["on"] is True
+
+
+def test_left_running_it_notices_what_is_mounted_and_unmounted(running, lan):
+    assert rows(running)["alpha"]["shares"][0]["mounted"] is False
+    lan.mounted = {FILMS}
+    assert eventually(lambda: rows(running)["alpha"]["shares"][0]["mounted"])
+    lan.mounted = set()
+    assert eventually(lambda: not rows(running)["alpha"]["shares"][0]["mounted"])
+
+
+def test_left_running_it_says_when_it_last_looked_and_that_moves_on(running):
+    first = running.get("/boxes").json()["as_of"]
+    assert eventually(lambda: running.get("/boxes").json()["as_of"] > first)
+
+
+def test_keeping_up_to_date_is_done_by_ping_and_leaves_ssh_alone(running, lan):
+    lan.on("alpha")
+    assert eventually(lambda: rows(running)["alpha"]["ssh"])
+    tried = lan.box("alpha").ssh_connections
+    pinged = lan.box("alpha").pings
+    # Long enough for it to have looked again several times.
+    assert eventually(lambda: lan.box("alpha").pings >= pinged + 3)
+    assert lan.box("alpha").ssh_connections == tried
+
+
+def test_only_a_box_that_has_come_on_or_gone_off_has_its_ssh_port_tried(running, lan):
+    lan.on("alpha")
+    assert eventually(lambda: rows(running)["alpha"]["ssh"])
+    tried = lan.box("alpha").ssh_connections
+    lan.on("beta")
+    assert eventually(lambda: rows(running)["beta"]["ssh"])
+    assert lan.box("alpha").ssh_connections == tried
+
+
+def test_what_an_action_changed_shows_the_next_time_it_is_asked(act, api, lan):
+    lan.on("alpha")
+    assert rows(api)["alpha"]["shares"][0]["mounted"] is False
+    act("/boxes/alpha/mount")
+    assert [share["mounted"] for share in rows(api)["alpha"]["shares"]] == [True, True]
+    act("/boxes/beta/wake")
+    assert rows(api)["beta"]["on"] is True
+    act("/boxes/alpha/unmount")
+    assert [share["mounted"] for share in rows(api)["alpha"]["shares"]] == [False, False]
 
 
 def test_status_says_which_boxes_are_on_and_whether_ssh_answers(api, lan):
@@ -360,6 +520,22 @@ def test_a_box_is_not_shut_down_while_its_shares_cannot_be_looked_at(act, helple
 def test_looking_at_the_boxes_does_not_need_the_mount_helper(api, helpless):
     helpless.on("alpha")
     assert api.get("/boxes/status").json()["statuses"]["alpha"]["on"] is True
+
+
+def test_without_the_mount_helper_the_boxes_are_still_listed_and_the_answer_says_what_is_wrong(
+        api, helpless):
+    helpless.on("alpha")
+    answer = api.get("/boxes")
+    assert answer.status_code == 200
+    assert "mount helper" in answer.json()["problem"]
+    found = {box["name"]: box for box in answer.json()["boxes"]}
+    assert found["alpha"]["on"] is True
+    # What is mounted is not known, which is not the same as nothing.
+    assert found["alpha"]["shares"] is None
+
+
+def test_with_nothing_wrong_the_answer_says_so(api):
+    assert api.get("/boxes").json()["problem"] is None
 
 
 # --- what the API is given to work with -----------------------------------

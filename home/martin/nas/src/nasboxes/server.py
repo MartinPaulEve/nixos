@@ -3,11 +3,21 @@
 It runs on the one machine that is on the boxes' own network, so that the
 commands work from anywhere that can reach that machine.
 
-    GET  /boxes                  the boxes, as the devices file has them
-    GET  /boxes/status           which are on    (?probe=ping: by ping alone;
-                                                  ?name=… : only these)
+    GET  /boxes                  the boxes: each as the devices file has it,
+                                 and with it whether it is on, the address
+                                 it was found at, whether its ssh port
+                                 answers and which of its shares are mounted
+                                 on this machine. This is what the status
+                                 screen shows, and it is kept up to date
+                                 here (watch.py), so asking costs nothing:
+                                 the answer is what was last seen, and
+                                 `as_of` says when. ?look=full looks again
+                                 first.
+    GET  /boxes/status           which are on, found out there and then
+                                 (?probe=ping: by ping alone; ?name=… : only
+                                 these)
     GET  /boxes/shares           which of this machine's shares of each box
-                                 are mounted
+                                 are mounted, likewise
 
     POST /boxes/{name}/wake      POST /boxes/wake        (every box)
     POST /boxes/{name}/shutdown  POST /boxes/shutdown
@@ -30,6 +40,7 @@ mounted is that machine's own business and is not given out.
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -40,6 +51,7 @@ from .devices import UnknownBox, choose, load, load_slots
 from .hostmounts import OnHost
 from .lan import Lan
 from .nas import Nas, WakeError
+from .watch import Watch
 
 # A signature made with a post-quantum key is some 5 kB. Nothing a request
 # has to carry comes near this.
@@ -80,9 +92,23 @@ ACTIONS = {
 }
 
 
-def create_app(nas, verifier):
+def _share(share):
+    return {"name": share.name, "known": share.path is not None, "mounted": share.mounted}
+
+
+def create_app(nas, verifier, refresh_every=15.0):
+    """The API. Once it is started (as a server starts it), it looks at the
+    boxes every `refresh_every` seconds for as long as it runs."""
+    watch = Watch(nas, every=refresh_every)
+
+    @asynccontextmanager
+    async def running(app):
+        watch.start()
+        yield
+        watch.stop()
+
     # No pages of documentation: they fetch their scripts from elsewhere.
-    app = FastAPI(title="NAS boxes", docs_url=None, redoc_url=None)
+    app = FastAPI(title="NAS boxes", docs_url=None, redoc_url=None, lifespan=running)
 
     @app.exception_handler(OSError)
     def unable(request, problem):
@@ -117,15 +143,25 @@ def create_app(nas, verifier):
     def act(action, boxes):
         """Do one thing to each box, all at once, and say how each went."""
         with ThreadPoolExecutor(max_workers=max(len(boxes), 1)) as pool:
-            results = pool.map(lambda box: ACTIONS[action](nas, box), boxes)
-            return {"results": {box.name: result for box, result in zip(boxes, results)}}
+            results = dict(zip((box.name for box in boxes),
+                               pool.map(lambda box: ACTIONS[action](nas, box), boxes)))
+        watch.touched()
+        return {"results": results}
 
     @app.get("/boxes")
-    def boxes():
-        return {"boxes": [
-            {"name": box.name, "mac": box.mac, "address": box.address,
-             "mountpoints": list(box.mountpoints)}
-            for box in nas.boxes]}
+    def boxes(look: Literal["full"] | None = None):
+        seen = watch.seen(look=look == "full")
+        listed = []
+        for box in nas.boxes:
+            status = seen.statuses[box.name]
+            listed.append({
+                "name": box.name, "mac": box.mac, "address": box.address,
+                "mountpoints": list(box.mountpoints),
+                "on": status.on, "local_address": status.address, "ssh": status.ssh,
+                "shares": None if seen.shares is None
+                else [_share(share) for share in seen.shares[box.name]],
+            })
+        return {"as_of": seen.as_of, "problem": seen.problem, "boxes": listed}
 
     @app.get("/boxes/status")
     def status(probe: Literal["full", "ping"] = "full",
@@ -140,10 +176,8 @@ def create_app(nas, verifier):
 
     @app.get("/boxes/shares")
     def shares():
-        return {"shares": {
-            box.name: [{"name": share.name, "known": share.path is not None,
-                        "mounted": share.mounted} for share in nas.shares(box)]
-            for box in nas.boxes}}
+        return {"shares": {name: [_share(share) for share in shares]
+                           for name, shares in nas.shares_of().items()}}
 
     # One path with a box's name in it and one without, for each action.
     # The signature is looked at before the name is: someone who may not

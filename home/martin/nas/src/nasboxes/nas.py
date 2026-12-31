@@ -242,14 +242,22 @@ class Nas:
 
     def shares(self, box):
         """The box's mountpoints on this machine, and which are mounted."""
+        return self.shares_of([box])[box.name]
+
+    def shares_of(self, boxes=None):
+        """The same for several boxes, by name, with one look at what is
+        mounted between them."""
         mounted = mounted_paths(self.lan.mounts_text())
-        shares = []
-        for name in box.mountpoints:
-            # A full path is itself; anything else is a slot of the private
-            # mounts file, which may not have it on this machine.
-            path = name if name.startswith("/") else self.slots.get(name.lower())
-            shares.append(Share(name, path, path is not None and path.rstrip("/") in mounted))
-        return shares
+        found = {}
+        for box in self.boxes if boxes is None else boxes:
+            found[box.name] = []
+            for name in box.mountpoints:
+                # A full path is itself; anything else is a slot of the
+                # private mounts file, which may not have it on this machine.
+                path = name if name.startswith("/") else self.slots.get(name.lower())
+                found[box.name].append(
+                    Share(name, path, path is not None and path.rstrip("/") in mounted))
+        return found
 
     def mount(self, box, on=None):
         """Mount each of the box's shares that is not mounted yet.
