@@ -1,6 +1,7 @@
 function nasstatus --description "Watch the NAS boxes, and wake or shut them down from there"
-    # A screen with a row for each box in ~/mounts/.nas_devices.json:
-    # w wakes the selected box, s shuts it down, r looks again, q quits.
+    # A screen with a row for each box, as the API on animal sees them:
+    # w wakes the selected box, s shuts it down, m mounts its shares on
+    # this machine and u unmounts them, r looks again, q quits.
     # See naswake.fish for how the program is run.
     env UV_PROJECT_ENVIRONMENT=$HOME/.cache/nasboxes/venv \
         uv run --quiet --frozen --no-dev --project $HOME/.local/share/nasboxes \

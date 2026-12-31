@@ -9,11 +9,18 @@
 #
 # Those three are fish functions (./functions, installed by fish.nix), and
 # each runs the program in ./nas with uv, as martin: nothing here needs
-# root. A wake-up packet is an ordinary UDP broadcast, and a shutdown is an
-# ssh login.
+# root.
 #
-# The boxes are listed in ./nas/nas_devices.json, which is put beside the
-# credentials files of the shares they serve (modules/nixos/cifs-shares):
+# The boxes are woken, found and logged in to on the home network, which
+# only animal is on. So the commands do none of that themselves. They ask
+# the API on animal (hosts/animal/nas-api.nix, which is the same program),
+# over the tailnet, and work the same on every machine: http://animal/nas.
+# A request that makes something happen is signed with the machine's SSH
+# key for logging in to animal, ~/.ssh/id_mldsa44_ed25519; there is no
+# password to keep. What a command does do itself is mount and unmount
+# shares, which are the business of the machine it is typed on.
+#
+# The boxes are listed in ./nas/nas_devices.json:
 #
 #   {
 #     "mac_addresses": { "lg": "00:11:22:aa:bb:cc", ... },
@@ -22,20 +29,19 @@
 #   }
 #
 # mac_addresses names each box and is what a wake-up packet is made from.
-# ip_addresses is a box's address on the local network, where it is looked
+# ip_addresses is a box's address on the home network, where it is looked
 # for and logged in to; a box left out of it is found by its MAC address
 # instead. A Tailscale address is refused there: Tailscale is not how these
-# are reached. mountpoints says which of the machine's fstab mounts are
-# shares on which box, as many as it has: each is a slot of the private
-# mounts file (modules/nixos/cifs-shares), which says where it is mounted,
-# or else a full path. Like every file Home Manager places, the copy in
-# ~/mounts cannot be edited; change the one here and rebuild.
+# are reached. mountpoints says which fstab mounts are shares on which box,
+# as many as it has: each is a slot of the private mounts file
+# (modules/nixos/cifs-shares), which says where it is mounted on the machine
+# in question, or else a full path.
 #
-# To shut a box down the program runs `ssh <name>`, so the user and key are
-# whatever ./ssh/config says for a host of that name, with the address
-# replaced by the local one. What it runs there is `sudo shutdown -h now`
-# (plain `shutdown -h now` for root), so the login has to be allowed to run
-# that through sudo without being asked for a password.
+# It is the API that reads that file, and the commands have the list from
+# the API, so a change to it arrives everywhere when animal is rebuilt. A
+# copy is also put beside the credentials files of the shares the boxes
+# serve, for reference; like every file Home Manager places it cannot be
+# edited there.
 { lib, ... }:
 
 {

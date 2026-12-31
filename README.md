@@ -25,6 +25,11 @@ hosts/                     One directory per machine; the directory name is the 
     jellyfin.nix           Jellyfin media server for the home network and the tailnet, serving /srv/storage/Library
     ollama.nix             Ollama, serving the Qwen 3.8 language model from the graphics card to the tailnet
     ssh.nix                SSH logins with post-quantum keys only: the laptop's key, the key exchange and the host key
+    compose-stacks.nix     Docker Compose stacks as units that start at boot, from images built with the system
+    traefik.nix            Traefik in a container: serves this machine's APIs to the tailnet, finding them by their labels
+    traefik/compose.yml    Its compose file
+    nas-api.nix            The NAS boxes' API in a container behind Traefik, its SSH key and the helper that mounts for it
+    id_mldsa44_ed25519.pub animal's own SSH public key, which may sign requests to that API
     hardware-configuration.nix
     monitors.xml           Three-monitor layout for the login screen (installed as /etc/xdg/monitors.xml)
   nixos-amd64/             Bare metal: AMD CPU + NVIDIA card (see AMD64.md); copy it to add a machine
@@ -80,7 +85,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     markdown-preview.nix   inlyne config + sets it as the default Markdown opener (via xdg-mime, not xdg.mimeApps)
     mounts.nix             sshfs mounts under ~/mounts (systemd user services) + sshmount/sshumount helpers
     music.nix              Music tagging: beets (declarative config) + EasyTAG
-    nas.nix                The NAS boxes: the devices file in ~/mounts and the program behind naswake, nasoff and nasstatus
+    nas.nix                The NAS boxes: the devices file in ~/mounts and the program behind naswake, nasoff and nasstatus, which ask the API on animal
     obsidian.nix           Pinned Obsidian community plugins for the commons-docs vault
     remmina.nix            Pins Remmina's self-created autostart entry to Hidden=true
     shell.nix              Starship prompt + Atuin history
@@ -94,7 +99,7 @@ home/                      Home Manager wiring, attached as a NixOS module
     wispr-flow.nix         Wispr Flow's login entry, menu entry and GNOME Shell extension, declared so the app does not write its own
     zotero.nix             Registers the Zotero LibreOffice extension (per-user)
     functions/             Fish functions, linked into ~/.config/fish/functions
-    nas/                   The NAS boxes program (Python, run with uv), its tests and nas_devices.json
+    nas/                   The NAS boxes program (Python, run with uv): the commands, the API they ask and its compose file, the tests and nas_devices.json
     gnome/                 GNOME assets (monitors.xml display layout)
     ssh/                   ~/.ssh/config source and public keys (secrets stay in the Bitwarden agent)
     sublime/               Sublime User files (Jekyll front-matter override, markdown preview plugins)
@@ -103,6 +108,7 @@ home/                      Home Manager wiring, attached as a NixOS module
 tests/
   animal_bluetooth.nix     Checks animal's kernel and firmware can start its onboard Bluetooth adapter (builds; run by hand)
   animal_dropbox_vm.nix    Boots a VM to check the Dropbox client starts only with ~/Dropbox linked onto the mounted volume (run by hand)
+  animal_nas_api_vm.nix    Boots VMs to check the NAS boxes' API and Traefik: who can reach them, who may act, and that a box is woken, mounted and shut down (run by hand)
   animal_jellyfin_vm.nix   Boots VMs to check Jellyfin answers the home network and nobody outside it (run by hand)
   animal_ollama_vm.nix     Boots VMs to check Ollama answers the tailnet and no other network (run by hand)
   animal_ssh_vm.nix        Boots VMs to check which SSH keys get in to animal (run by hand)
@@ -112,8 +118,9 @@ tests/
   hosts.nix                Evaluation-only checks that all hosts stay in step (run via check_hosts.sh)
   immurok_vm.nix           Boots a VM to check sudo still falls through to the password without the immurok key (run by hand)
   install_test.sh          Tests for scripts/install.sh against fake machines
+  nas_api.nix              Checks animal alone runs the NAS boxes' API and Traefik, for the tailnet only, and who may sign (part of hosts.nix)
   nas_boxes.nix            Checks every host has the NAS devices file, program and commands (part of hosts.nix)
-  nas_test.sh              Tests for the NAS boxes program against a made-up network, and for the fish functions that run it
+  nas_test.sh              Tests for the NAS boxes program (commands, API, mount helper) against a made-up network, and for the fish functions that run it
   qwen_functions_test.sh   Tests for the qwenload and qwenunload fish functions against a stand-in Ollama
   update_test.sh           Tests for what scripts/update.sh updates, and when it rebuilds
   update_wispr_flow_test.sh  Tests for scripts/update_wispr_flow.sh against made-up signed feeds
@@ -930,9 +937,18 @@ keeps itself up to date every 15 seconds, by ping only: a box's ssh port is
 tried when the screen opens, for `r`, and when a ping shows the box has come
 on or gone off since its row was filled in, and not otherwise.
 
-The boxes are listed in `home/martin/nas/nas_devices.json`, which Home
-Manager puts at `~/mounts/.nas_devices.json`, beside the credentials files
-of the shares they serve:
+Waking a box, finding it and logging in to it all happen on the home
+network, and `animal` is the machine that is on it. So the commands do none
+of that themselves: they ask an API on `animal`, over the tailnet, and it
+does the work. They therefore behave the same on every machine, `animal`
+included, and need `animal` to be up and reachable; if it is not, they say
+that the API could not be reached and do nothing. The one thing a command
+does itself is mount and unmount shares, which belong to the machine it is
+typed on (below).
+
+### The boxes
+
+The boxes are listed in `home/martin/nas/nas_devices.json`:
 
 ```json
 {
@@ -943,57 +959,165 @@ of the shares they serve:
 ```
 
 `mac_addresses` names each box and gives what its wake-up packet is made
-from. `ip_addresses` gives a box's address on the local network, which is
+from. `ip_addresses` gives a box's address on the home network, which is
 where it is looked for and logged in to. A box left out of it is found by its
-MAC address instead: the program looks the address up in the kernel's
+MAC address instead: the API looks the address up in the kernel's
 neighbour table, after sending one packet to every address on the network if
 the box is not in it yet. A Tailscale address is refused there, since the
-point is to reach the boxes without Tailscale. The copy in `~/mounts` cannot
-be edited, like anything Home Manager places: change the file in the
-repository and rebuild.
+point is to reach the boxes without Tailscale.
 
-`mountpoints` says which of this machine's mounts are shares on which box, so
+The API reads the file; the commands get the list from the API. So a change
+to it takes effect when `animal` is rebuilt, for every machine at once. Home
+Manager also puts a copy at `~/mounts/.nas_devices.json`, beside the
+credentials files of the shares the boxes serve, for reference.
+
+`mountpoints` says which mounts are shares on which box, so
 that `m` and `u` can mount and unmount them a box at a time; a box can have
 several. An entry is the name of a slot of the [CIFS shares](#cifs-shares)
-(`sh`, `lg1`, `lg2`, `ia`), and where that slot is mounted is read from the
-machine's private `~/.config/nixos/mounts.env`, so the paths stay out of the
-repository here as they do there. A full path (`/mnt/films`) can be given
+(`sh`, `lg1`, `lg2`, `ia`), and where that slot is mounted is read from each
+machine's own private `~/.config/nixos/mounts.env`, so the paths stay out of
+the repository here as they do there. A full path (`/mnt/films`) can be given
 instead, for a mount that is not one of those. Each share is mounted with
 `mount <mountpoint>` and so has to be in `/etc/fstab` with the `user` option,
-as the CIFS shares are. The Mounted column says how many of a box's shares
-are mounted; nothing is mounted from a box that is not on, and `u` works
-whether it is on or not. Shutting a box down, from the screen or with
-`nasoff`, unmounts its shares first, so that none is left pointing at a
-server that has gone; if one will not unmount, the box is left on.
+as the CIFS shares are.
 
-A box counts as on when it answers at its local address: on the ssh port,
-or failing that to a ping. Waking one is a UDP broadcast on each local network
-this machine is on, so it works only from the same network as the boxes, as
-finding a box by its MAC address does.
+`m` and `u` mount and unmount on the machine the screen is on, and the
+Mounted column counts that machine's. Nothing is mounted from a box that is
+not on, and `u` works whether it is on or not. Shutting a box down, from the
+screen or with `nasoff`, unmounts its shares first, so that none is left
+pointing at a server that has gone: here, and then on `animal`, which may
+have them mounted too. If one will not unmount on either, the box is left on.
 
-Shutting a box down is an ssh login that runs `sudo shutdown -h now` (plain
-`shutdown -h now` if the login is root). The program runs
-`ssh <name>`, so the user and the key are whatever `home/martin/ssh/config`
-says for a host of that name (there are entries for `lg` and `sh`; a box
-without one gets ssh's defaults), with the address replaced by the local one.
-The box's host key is remembered under its name, accepted the first time and
-checked from then on. The ssh agent is not forwarded to the box, whatever
-that entry says: a shutdown has no use for it. The login has to be allowed to run that through sudo
+### The API
+
+```
+http://animal/nas
+```
+
+from `animal` itself and from the tailnet, and from nowhere else.
+
+| | |
+| --- | --- |
+| `GET /boxes` | the boxes, as the devices file has them |
+| `GET /boxes/status` | which are on, at what address, and whether ssh answers (`?probe=ping`: by ping alone; `?name=lg&name=sh`: only these) |
+| `GET /boxes/shares` | which of `animal`'s own shares of each box are mounted |
+| `POST /boxes/{name}/wake` | send the box's wake-up packet |
+| `POST /boxes/{name}/shutdown` | unmount `animal`'s shares of it, then log in and shut it down |
+| `POST /boxes/{name}/mount` | mount its shares on `animal` |
+| `POST /boxes/{name}/unmount` | unmount them |
+| `POST /boxes/wake`, `/boxes/shutdown`, `/boxes/mount`, `/boxes/unmount` | the same for every box |
+
+A `POST` that was allowed is answered `200` with how it went for each box,
+under `results` by name: `ok` says whether it was done, and the rest what
+was done or why not. One box failing does not hide how the others went.
+
+**Looking is open** to whoever can reach the API: any machine on the
+tailnet can see which boxes there are, their MAC addresses and whether they
+are on.
+
+**Anything that makes something happen has to be signed with an SSH key.**
+There is no password or token. The command signs the request (its method and
+path, the time, and a random number) with `ssh-keygen -Y sign` and this
+machine's key for logging in to `animal`, `~/.ssh/id_mldsa44_ed25519`; the
+API checks the signature with `ssh-keygen -Y verify`. The keys it accepts are
+the ones that may log in to `animal` (`hosts/animal/ssh.nix`) and `animal`'s
+own, so who may act is changed by changing who may log in, and rebuilding
+`animal`. A signature is good for that one request, for five minutes, once: a
+request that is not signed, is signed with another key, or is sent a second
+time is answered `401` and does nothing. Nothing secret is kept on `animal`
+and nothing secret crosses the network, so there is nothing to rotate; to
+shut a key out, take it off the list.
+
+The key must need no passphrase. Signing never asks for one, on the
+terminal or in a window: a key that has one is an error that says so.
+`NAS_API_KEY` names another key to sign with, and `NAS_API` another address
+for the API.
+
+The API speaks plain HTTP. On the tailnet that travels inside WireGuard,
+which encrypts it and knows both ends. A machine that is not on the tailnet
+and finds something else answering to the name `animal` would send its
+request there in the clear: what could be learned from it is which box was
+to be woken or shut down, and what could be done with it is to pass that
+same request on to the real API within five minutes.
+
+### On animal
+
+The API is the same program, `home/martin/nas`, run in a Docker container
+(`hosts/animal/nas-api.nix`, `home/martin/nas/compose.yml`). It is one of
+two Docker Compose stacks that start at boot, each a systemd unit
+(`hosts/animal/compose-stacks.nix`):
+
+```sh
+systemctl status nas-api-stack traefik-stack
+journalctl -u nas-api-stack        # what the API logs
+sudo systemctl restart nas-api-stack
+```
+
+Their images are built by Nix with the rest of the system and loaded into
+Docker when the units start, so nothing is downloaded at boot.
+
+The other stack is [Traefik](https://traefik.io) (`hosts/animal/traefik.nix`),
+the proxy that is the way in: it listens on port 80 and hands
+`http://animal/nas/…` to the API. Traefik watches Docker and serves any
+container whose labels ask for it, so another API can be added later without
+touching Traefik; the header of `hosts/animal/traefik.nix` has the labels to
+give it. Port 80 is not opened in the firewall, so only the tailnet, which is
+let in for everything, and `animal` itself can reach it. For the same reason
+no stack publishes a port (`ports:` in a compose file): Docker opens a
+published port to every network the machine is on, round the firewall.
+
+The API's container is on the machine's own network, because it has to
+broadcast on the home network and talk to the boxes there; it listens on
+`127.0.0.1` only, where Traefik finds it. It runs as martin with no
+privileges. Two things it cannot do from in there are done for it:
+
+- **Mounting.** A helper outside the container mounts and unmounts
+  `animal`'s shares. systemd starts one, as martin, for each connection to a
+  socket only martin may open (`nas-mounts.socket`), and it touches only
+  what `/etc/fstab` lets a user mount. The API can do no more on `animal`
+  than martin can at a prompt.
+
+- **Logging in to a box.** martin's own SSH keys are handed out by a
+  password manager to a desktop session with someone at it, which a service
+  started at boot is not. So the API has a key of its own, made the first
+  time it starts. **Each box has to be told to accept it, once**: add the
+  line that
+
+  ```sh
+  cat /var/lib/nasboxes/.ssh/id_ed25519.pub     # on animal
+  ```
+
+  prints to `~/.ssh/authorized_keys` of martin on the box. Until then a
+  shutdown fails with "Permission denied".
+
+Shutting a box down is an ssh login, as martin, at the box's address on the
+home network, that runs `sudo shutdown -h now` (plain `shutdown -h now` if
+the login is root). The login has to be allowed to run that through sudo
 without a password, because nothing here can type one; if sudo asks, the
-shutdown fails and says so. A box that is already off is left
-alone, which is not an error.
+shutdown fails and says so. The box's host key is remembered under its name
+(in `/var/lib/nasboxes/.ssh/known_hosts`), accepted the first time and
+checked from then on. A box that is already off is left alone, which is not
+an error. A box counts as on when it answers at its local address: on the
+ssh port, or failing that to a ping.
+
+### The program and its tests
 
 The commands are fish functions (`home/martin/functions/naswake.fish`,
-`nasoff.fish`, `nasstatus.fish`) that run a Python program,
-`home/martin/nas`, with uv. Home Manager links the program to
-`~/.local/share/nasboxes`; that copy is read-only, so uv keeps its virtualenv
-in `~/.cache/nasboxes`. The first run on a machine fetches Textual, which the
-status screen is built on, and so needs the network; later runs do not.
+`nasoff.fish`, `nasstatus.fish`) that run the program with uv. Home Manager
+links it to `~/.local/share/nasboxes`; that copy is read-only, so uv keeps
+its virtualenv in `~/.cache/nasboxes`. The first run on a machine fetches
+Textual, which the status screen is built on, and so needs the network; later
+runs do not.
 
 `tests/nas_test.sh` runs the program's tests and then the three functions.
 The tests replace the network with a made-up one
 (`home/martin/nas/tests/fakelan.py`) whose boxes a wake-up packet turns on
-and a shutdown turns off, so they wake and shut down nothing real.
+and a shutdown turns off, and put the real API in front of it, so the
+commands are tried through the API and nothing real is woken or shut down.
+`tests/animal_nas_api_vm.nix` (its header says how to run it) boots the
+whole of it in virtual machines: Traefik and the API on one, a box on its
+home network, another machine on the tailnet running the commands, and a
+stranger who gets no answer.
 
 ## Rebuilding
 
