@@ -1,6 +1,14 @@
 import pytest
 from conftest import MACS
-from fakelan import DOWN_BRIDGE, LOOPBACK, SECOND_ETHERNET, TAILSCALE, FakeBox
+from fakelan import (
+    DOWN_BRIDGE,
+    LOOPBACK,
+    POINT_TO_POINT,
+    SECOND_ETHERNET,
+    STATIC_ETHERNET,
+    TAILSCALE,
+    FakeBox,
+)
 from nasboxes.devices import Box
 from nasboxes.nas import Nas, WakeError, magic_packet
 
@@ -27,6 +35,22 @@ def test_a_box_on_a_second_network_is_woken_too(lan):
     far = Box("far", "02:00:00:00:00:0f")
     Nas([far], lan).wake(far)
     assert lan.box("far").on
+
+
+def test_a_box_on_a_network_whose_address_was_given_by_hand_is_woken_too(lan):
+    # Such an interface has no broadcast address written against it, and
+    # broadcasts all the same.
+    lan.interfaces.append(STATIC_ETHERNET)
+    lan.boxes["shed"] = FakeBox(mac="02:00:00:00:00:1f", address="192.168.9.40")
+    shed = Box("shed", "02:00:00:00:00:1f")
+    Nas([shed], lan).wake(shed)
+    assert lan.box("shed").on
+
+
+def test_nothing_is_sent_down_a_link_to_a_single_machine(lan):
+    lan.interfaces.append(POINT_TO_POINT)
+    Nas(boxes(), lan).wake(boxes()[0])
+    assert {address for address, _, _ in lan.wire} == {"192.168.7.255"}
 
 
 def test_nothing_is_sent_towards_a_network_that_is_down_or_over_tailscale(lan):

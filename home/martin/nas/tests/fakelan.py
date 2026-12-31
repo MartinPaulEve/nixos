@@ -35,6 +35,27 @@ SECOND_ETHERNET = {
         "broadcast": "10.20.30.255", "scope": "global", "label": "eth1",
     }],
 }
+# An address given by hand, as `ip address add 192.168.9.2/24` leaves it: the
+# interface can broadcast, but no broadcast address is written against it.
+STATIC_ETHERNET = {
+    "ifname": "eth2",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "operstate": "UP",
+    "addr_info": [{
+        "family": "inet", "local": "192.168.9.2", "prefixlen": 24,
+        "scope": "global", "label": "eth2",
+    }],
+}
+# One end of a link to a single other machine: nobody to broadcast to.
+POINT_TO_POINT = {
+    "ifname": "eth3",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "operstate": "UP",
+    "addr_info": [{
+        "family": "inet", "local": "192.168.31.4", "prefixlen": 31,
+        "scope": "global", "label": "eth3",
+    }],
+}
 LOOPBACK = {
     "ifname": "lo",
     "flags": ["LOOPBACK", "UP", "LOWER_UP"],
@@ -289,10 +310,10 @@ class FakeLan:
     def _up_networks(self):
         networks = []
         for interface in self.interfaces:
-            if interface["operstate"] == "DOWN":
+            if interface["operstate"] == "DOWN" or "BROADCAST" not in interface["flags"]:
                 continue
             for info in interface["addr_info"]:
-                if "broadcast" in info:
+                if info["prefixlen"] < 31:
                     networks.append(ipaddress.ip_network(
                         f"{info['local']}/{info['prefixlen']}", strict=False))
         return networks

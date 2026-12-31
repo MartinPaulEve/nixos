@@ -84,16 +84,20 @@ def magic_packet(mac):
 def local_networks(interfaces_json):
     """The networks this machine is on that a broadcast can go out on.
 
-    From `ip -json -4 address show`. Loopback and Tailscale have no
-    broadcast address and so are not among them; nor is an interface that
-    is down, whose network a packet would not reach.
+    From `ip -json -4 address show`. Loopback and Tailscale are not
+    broadcast interfaces and so are not among them; nor is an interface
+    that is down, whose network a packet would not reach, nor a link to a
+    single other machine (a /31 or /32). An interface need not have a
+    broadcast address written against it: one given its address by hand
+    often has not, and the kernel broadcasts to the last address of the
+    network all the same.
     """
     networks = []
     for interface in json.loads(interfaces_json):
-        if interface.get("operstate") == "DOWN":
+        if interface.get("operstate") == "DOWN" or "BROADCAST" not in interface.get("flags", []):
             continue
         for info in interface.get("addr_info", []):
-            if info.get("family", "inet") == "inet" and "broadcast" in info:
+            if info.get("family", "inet") == "inet" and info["prefixlen"] < 31:
                 networks.append(ipaddress.ip_network(
                     f"{info['local']}/{info['prefixlen']}", strict=False))
     return networks
