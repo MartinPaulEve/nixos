@@ -102,8 +102,10 @@ let
       "ollama"
       "ollama-model-loader"
       "ollama-preload"
-      # hosts/animal/traefik.nix, the proxy in front of this machine's APIs:
-      # a Docker Compose stack.
+      # hosts/animal/traefik.nix, the proxy in front of this machine's APIs,
+      # and hosts/animal/nas-api.nix, the NAS boxes' API behind it: each a
+      # Docker Compose stack.
+      "nas-api-stack"
       "traefik-stack"
     ];
   };
@@ -710,3 +712,6 @@ vmChecks
 // import ./wispr_flow.nix { inherit flake lib; }
 # The NAS boxes: devices file, program and commands (home/martin/nas.nix).
 // import ./nas_boxes.nix { inherit flake lib; }
+# The API the NAS boxes' commands ask, and the proxy in front of it
+# (hosts/animal/nas-api.nix, hosts/animal/traefik.nix).
+// import ./nas_api.nix { inherit flake lib; }

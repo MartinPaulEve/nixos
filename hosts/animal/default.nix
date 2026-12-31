@@ -41,6 +41,9 @@
     # Traefik, in a container: the way in to whatever APIs this machine
     # serves from other containers, picked up by their labels.
     ./traefik.nix
+    # The NAS boxes' API behind it, which wakes, watches and shuts down the
+    # boxes for whichever machine asks.
+    ./nas-api.nix
   ];
 
   # NVIDIA's open kernel module (required for the RTX 50 series) instead of

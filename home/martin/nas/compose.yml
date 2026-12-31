@@ -1,0 +1,42 @@
+# The NAS boxes' API in its container: hosts/animal/nas-api.nix has the
+# story, builds the image and runs this.
+name: nas-api
+
+services:
+  api:
+    image: ${IMAGE}
+    # systemd restarts the stack as a whole (hosts/animal/compose-stacks.nix).
+    restart: "no"
+    # The machine's own network: the API has to broadcast wake-up packets on
+    # the home network, ask who has which address there, and log in to the
+    # boxes at their addresses on it. It listens on this machine alone
+    # (127.0.0.1), where the proxy finds it.
+    network_mode: host
+    # As martin, with no capabilities, no way to gain any and nothing of its
+    # own it can write to.
+    user: "${NAS_UID}:${NAS_GID}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      # Where a signature is put down to be checked.
+      - /tmp:mode=1777
+    environment:
+      NAS_API_LISTEN: "127.0.0.1:${NAS_API_PORT}"
+    volumes:
+      # Its SSH key for logging in to the boxes, and the boxes' own keys as
+      # it first met them.
+      - /var/lib/nasboxes:/var/lib/nasboxes
+      # The helper that mounts and unmounts this machine's shares for it.
+      - /run/nas-mounts:/run/nas-mounts
+      # Where this machine mounts each share: a copy of the private mounts
+      # file, made when the stack starts.
+      - /run/nas-api-stack/mounts.env:/etc/nasboxes/mounts.env:ro
+    labels:
+      traefik.enable: "true"
+      # http://animal/nas/…, handed over with the /nas taken off.
+      traefik.http.routers.nas.rule: PathPrefix(`/nas`)
+      traefik.http.routers.nas.entrypoints: web
+      traefik.http.routers.nas.middlewares: nas-strip
+      traefik.http.middlewares.nas-strip.stripprefix.prefixes: /nas
+      traefik.http.services.nas.loadbalancer.server.port: "${NAS_API_PORT}"
