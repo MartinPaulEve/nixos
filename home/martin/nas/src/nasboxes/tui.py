@@ -5,6 +5,12 @@
     r   look again now
     q   quit
 
+There are two ways of looking. A full look, at the start and for r, tries
+each box's ssh port as well as whether it is on. A glance, every fifteen
+seconds and after waking or shutting a box down, only pings: a box is looked
+at in full again only if the ping says it has come on or gone off since its
+row was last filled in.
+
 Looking at the boxes, waking one and shutting one down all wait on the
 network, so each runs on a thread of its own and hands what it found back
 to the screen; the screen itself never waits.
@@ -75,12 +81,16 @@ class StatusApp(App):
     #message { height: auto; min-height: 1; padding: 0 1; color: $text-muted; }
     """
 
-    def __init__(self, nas, refresh_every=5.0):
+    def __init__(self, nas, refresh_every=15.0):
         super().__init__()
         self.nas = nas
         self.refresh_every = refresh_every
+        # Whether a look or a glance is under way, and what was asked for
+        # in the meantime: None, "glance" or "look".
         self._looking = False
-        self._look_again = False
+        self._wanted = None
+        # Whether each box was on when its row was last filled in.
+        self._shown = {}
 
     def compose(self):
         yield Header()
@@ -97,7 +107,9 @@ class StatusApp(App):
             table.add_row(box.name, "…", box.address or "", "", box.mac, key=box.name)
         table.focus()
         self.action_look()
-        self.set_interval(self.refresh_every, self.action_look)
+        # A glance that comes due while the screen is still looking is
+        # dropped, not kept for later: another is never far off.
+        self.set_interval(self.refresh_every, lambda: self._glance(or_later=False))
 
     def check_action(self, action, parameters):
         # While a question is up, only its own keys (and quitting) do anything.
@@ -106,17 +118,33 @@ class StatusApp(App):
     # --- looking --------------------------------------------------------
 
     def action_look(self):
-        """Look at every box, or if that is under way, once more after it."""
+        """Look at every box in full, or if busy, once that is done."""
         if self._looking:
-            self._look_again = True
+            self._wanted = "look"
             return
         self._looking = True
         self._look()
 
+    def _glance(self, or_later=True):
+        """Ping every box, and look in full at any that has changed."""
+        if self._looking:
+            if or_later and self._wanted is None:
+                self._wanted = "glance"
+            return
+        self._looking = True
+        self._look(dict(self._shown))
+
     @work(thread=True)
-    def _look(self):
+    def _look(self, shown=None):
+        """A full look at every box; or, given what is shown, a glance."""
         try:
-            statuses = self.nas.statuses()
+            if shown is None:
+                statuses = self.nas.statuses()
+            else:
+                answering = self.nas.answering()
+                changed = [box for box in self.nas.boxes
+                           if answering[box.name] != shown.get(box.name)]
+                statuses = self.nas.statuses(changed) if changed else {}
         except (OSError, ValueError) as problem:  # the screen outlives a bad look
             self.call_from_thread(self._looked, None, f"could not look: {problem}")
         else:
@@ -129,14 +157,17 @@ class StatusApp(App):
         else:
             table = self.screen_stack[0].query_one(DataTable)
             for name, status in statuses.items():
+                self._shown[name] = status.on
                 state = Text("on", style="bold green") if status.on else Text("off", style="dim")
                 table.update_cell(name, "state", state)
                 table.update_cell(name, "address", status.address or "not found")
                 table.update_cell(name, "ssh", "yes" if status.ssh else ("no" if status.on else ""))
             self.sub_title = f"as of {datetime.now():%H:%M:%S}"
-        if self._look_again:
-            self._look_again = False
+        wanted, self._wanted = self._wanted, None
+        if wanted == "look":
             self.action_look()
+        elif wanted == "glance":
+            self._glance()
 
     # --- doing ----------------------------------------------------------
 
@@ -193,4 +224,4 @@ class StatusApp(App):
 
     def _done(self, said):
         self._say(said)
-        self.action_look()
+        self._glance()

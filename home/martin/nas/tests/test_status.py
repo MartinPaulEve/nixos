@@ -92,3 +92,40 @@ def test_a_box_already_in_the_neighbour_table_is_found_without_a_search(lan):
     nas.statuses()
     lan.on("beta").box("beta").heard = True
     assert nas.statuses()["beta"] == Status(on=True, address="192.168.7.11", ssh=True)
+
+
+# --- the lighter look: does it answer a ping ------------------------------
+
+
+def answering(lan, addresses=True):
+    return Nas(listed(addresses), lan).answering()
+
+
+def test_a_box_that_is_on_answers_and_one_that_is_off_does_not(lan):
+    lan.on("beta")
+    assert answering(lan) == {"alpha": False, "beta": True, "gamma": False}
+
+
+def test_only_the_boxes_asked_about_are_pinged(lan):
+    lan.on("alpha", "beta")
+    nas = Nas(listed(), lan)
+    assert nas.answering(nas.boxes[1:2]) == {"beta": True}
+    assert lan.box("alpha").pings == 0
+
+
+def test_asking_whether_a_box_answers_leaves_its_ssh_port_alone(lan):
+    lan.on("alpha", "beta", "gamma")
+    answering(lan)
+    assert [lan.box(name).ssh_connections for name in MACS] == [0, 0, 0]
+
+
+def test_a_box_answers_whatever_its_ssh_port_does(lan):
+    lan.on("alpha", "beta")
+    lan.box("alpha").ssh = "closed"
+    lan.box("beta").ssh = "silent"
+    assert answering(lan) == {"alpha": True, "beta": True, "gamma": False}
+
+
+def test_without_an_address_in_the_file_a_box_is_pinged_where_its_mac_is(lan):
+    lan.on("gamma")
+    assert answering(lan, addresses=False) == {"alpha": False, "beta": False, "gamma": True}

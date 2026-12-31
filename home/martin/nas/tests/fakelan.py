@@ -91,6 +91,10 @@ class FakeBox:
     lingers: bool = False
     # Whether a login has handed it the use of this machine's ssh agent.
     handed_agent: bool = False
+    # What has reached it, as its own log would have it: connections to its
+    # ssh port (whether or not anyone logged in), and pings.
+    ssh_connections: int = 0
+    pings: int = 0
 
 
 def _magic(mac):
@@ -165,6 +169,8 @@ class FakeLan:
         if box is None:
             return "silent"
         box.heard = True
+        if port == 22:
+            box.ssh_connections += 1
         return box.ssh if port == 22 else "closed"
 
     def ping(self, address):
@@ -172,6 +178,7 @@ class FakeLan:
         if box is None:
             return False
         box.heard = True
+        box.pings += 1
         return True
 
     def run(self, argv, timeout=None):
@@ -202,6 +209,7 @@ class FakeLan:
         if box is None:
             return failed(f"connect to host {address} port 22: No route to host")
         box.heard = True
+        box.ssh_connections += 1
         if box.ssh != "open":
             return failed(f"connect to host {address} port 22: Connection refused")
         # Whatever answers at the address gets the agent, before any login,

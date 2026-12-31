@@ -1,5 +1,6 @@
 import html
 import re
+import time
 
 import pytest
 from conftest import ADDRESSES, MACS
@@ -9,10 +10,11 @@ from nasboxes.tui import StatusApp
 from textual.widgets import DataTable
 
 
-def app_for(lan):
+def app_for(lan, refresh_every=3600):
     boxes = [Box(name, MACS[name], ADDRESSES[name]) for name in MACS]
-    # No refreshing on a timer: a test looks when it has done something.
-    return StatusApp(Nas(boxes, lan), refresh_every=3600)
+    # Unless a test is about it, no refreshing on a timer: a test looks
+    # when it has done something.
+    return StatusApp(Nas(boxes, lan), refresh_every=refresh_every)
 
 
 async def settle(app, pilot):
@@ -21,6 +23,17 @@ async def settle(app, pilot):
         await pilot.pause()
         await app.workers.wait_for_complete()
     await pilot.pause()
+
+
+async def eventually(app, pilot, holds, within=5.0):
+    """Wait, for a while, for something to become true of the screen."""
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        await settle(app, pilot)
+        if holds():
+            return True
+        await pilot.pause(0.05)
+    return holds()
 
 
 def rows(app):
@@ -68,6 +81,62 @@ async def test_r_looks_again(lan):
         await pilot.press("r")
         await settle(app, pilot)
         assert state(app, "alpha") == "on"
+
+
+# --- keeping up to date on its own ------------------------------------------
+
+
+def test_left_alone_it_looks_every_fifteen_seconds(lan):
+    boxes = [Box(name, MACS[name], ADDRESSES[name]) for name in MACS]
+    assert StatusApp(Nas(boxes, lan)).refresh_every == 15
+
+
+async def test_a_box_coming_on_is_noticed_without_a_key_being_pressed(lan):
+    app = app_for(lan, refresh_every=0.1)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        assert state(app, "alpha") == "off"
+        lan.on("alpha")
+        assert await eventually(app, pilot, lambda: state(app, "alpha") == "on")
+        # The rest of its row is brought up to date with it.
+        assert rows(app)["alpha"][2:4] == ["192.168.7.10", "yes"]
+
+
+async def test_a_box_going_off_is_noticed_without_a_key_being_pressed(lan):
+    lan.on("alpha", "beta")
+    app = app_for(lan, refresh_every=0.1)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        assert state(app, "beta") == "on"
+        lan.box("beta").on = False
+        assert await eventually(app, pilot, lambda: state(app, "beta") == "off")
+        assert rows(app)["beta"][3] == ""
+        assert state(app, "alpha") == "on"
+
+
+async def test_keeping_up_to_date_is_done_by_ping_and_leaves_ssh_alone(lan):
+    lan.on("alpha")
+    app = app_for(lan, refresh_every=0.05)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        looked_at_first = lan.box("alpha").ssh_connections
+        pinged_at_first = lan.box("alpha").pings
+        # Long enough for it to have looked again several times.
+        assert await eventually(
+            app, pilot, lambda: lan.box("alpha").pings >= pinged_at_first + 3)
+        assert lan.box("alpha").ssh_connections == looked_at_first
+        assert state(app, "alpha") == "on"
+
+
+async def test_only_a_box_whose_state_changed_has_its_ssh_port_tried(lan):
+    lan.on("alpha")
+    app = app_for(lan, refresh_every=0.1)
+    async with app.run_test() as pilot:
+        await settle(app, pilot)
+        alpha_before = lan.box("alpha").ssh_connections
+        lan.on("beta")
+        assert await eventually(app, pilot, lambda: rows(app)["beta"][3] == "yes")
+        assert lan.box("alpha").ssh_connections == alpha_before
 
 
 async def test_w_wakes_the_selected_box(lan):

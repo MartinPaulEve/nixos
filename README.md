@@ -923,9 +923,11 @@ nasoff          # shut all of them down
 nasstatus       # a screen showing which are on
 ```
 
-`nasstatus` has a row for each box and looks again every few seconds. `w`
-wakes the selected box, `s` shuts it down (it asks first), `r` looks again
-at once and `q` quits.
+`nasstatus` has a row for each box. `w` wakes the selected box, `s` shuts it
+down (it asks first), `r` looks again at once and `q` quits. Left alone it
+keeps itself up to date every 15 seconds, by ping only: a box's ssh port is
+tried when the screen opens, for `r`, and when a ping shows the box has come
+on or gone off since its row was filled in, and not otherwise.
 
 The boxes are listed in `home/martin/nas/nas_devices.json`, which Home
 Manager puts at `~/mounts/.nas_devices.json`, beside the credentials files

@@ -121,6 +121,20 @@ class Nas:
             found = pool.map(lambda box: self._look_at(candidates[box.name]), boxes)
             return {box.name: status for box, status in zip(boxes, found)}
 
+    def answering(self, boxes=None):
+        """Whether each box answers a ping, by name.
+
+        The light way of telling whether a box is on, for asking often: its
+        ssh port is left alone.
+        """
+        boxes = self.boxes if boxes is None else list(boxes)
+        candidates = self._candidates(boxes)
+        with ThreadPoolExecutor(max_workers=max(len(boxes), 1)) as pool:
+            found = pool.map(
+                lambda box: any(self.lan.ping(address) for address in candidates[box.name]),
+                boxes)
+            return {box.name: answers for box, answers in zip(boxes, found)}
+
     def _candidates(self, boxes):
         """For each box, the local addresses it might be at.
 
