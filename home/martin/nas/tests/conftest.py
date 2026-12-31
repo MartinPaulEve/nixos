@@ -1,6 +1,8 @@
 import json
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -45,3 +47,22 @@ def devices_file(tmp_path):
         path.write_text(json.dumps(content))
         return path
     return write
+
+
+@pytest.fixture(scope="session")
+def api_keys(tmp_path_factory):
+    """SSH keys made for the tests: two the API knows, and a stranger's.
+
+    With them, the API's file of allowed signers.
+    """
+    directory = tmp_path_factory.mktemp("api-keys")
+    keys = {}
+    for name in ("known", "other", "stranger"):
+        keys[name] = directory / name
+        subprocess.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(keys[name])],
+            check=True)
+    signers = directory / "allowed_signers"
+    signers.write_text("".join(
+        f"martin {keys[name].with_suffix('.pub').read_text()}" for name in ("known", "other")))
+    return SimpleNamespace(signers=signers, **keys)
